@@ -1,0 +1,44 @@
+name: Build Wolfy Wave II (Windows VST3)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Organisation : 1) tests DSP (signaux synthétiques) ; 2) VST3 compilé une fois les tests passés.
+# Le Standalone sera réactivé en v1.0 lorsque Wolfy Wave II sera finalisé.
+jobs:
+  dsp-tests:
+    name: Tests DSP
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure (CMake, x64)
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DWOLFY2_BUILD_STANDALONE=OFF
+
+      - name: Build DSP tests
+        run: cmake --build build --config Release --target WolfyWaveIIDspTests
+
+      - name: Run DSP tests (synthetic signals)
+        run: .\build\Release\WolfyWaveIIDspTests.exe
+
+  build-vst3:
+    name: VST3 (Windows x64)
+    needs: dsp-tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure (CMake, x64, VST3 seul)
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DWOLFY2_BUILD_STANDALONE=OFF
+
+      - name: Build VST3
+        run: cmake --build build --config Release --target WolfyWaveII_VST3 --parallel
+
+      - name: Upload VST3
+        uses: actions/upload-artifact@v5
+        with:
+          name: WolfyWaveII-VST3-Windows-x64
+          path: build/WolfyWaveII_artefacts/Release/VST3/Wolfy Wave II.vst3
+          if-no-files-found: error
