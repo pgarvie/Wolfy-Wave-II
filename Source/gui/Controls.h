@@ -24,7 +24,7 @@ using APVTS = juce::AudioProcessorValueTreeState;
 class Knob : public juce::Component
 {
 public:
-    enum class Text { Label, Value, None };
+    enum class Text { Label, Value, Both, None };   // Both : valeur sous le bouton, puis libellé
 
     Knob (APVTS& s, const char* paramId, const juce::String& labelText, Text mode = Text::Label,
           float startDeg = 225.0f, float endDeg = 495.0f)
@@ -37,7 +37,7 @@ public:
         slider.setPopupDisplayEnabled (true, false, nullptr);
         slider.setVelocityBasedMode (false);
         slider.setMouseDragSensitivity (220);
-        slider.onValueChange = [this] { if (textMode == Text::Value) repaint(); };
+        slider.onValueChange = [this] { if (textMode == Text::Value || textMode == Text::Both) repaint(); };
         addAndMakeVisible (slider);
         attachment = std::make_unique<APVTS::SliderAttachment> (s, paramId, slider);
         if (auto* p = s.getParameter (paramId)) slider.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
@@ -60,6 +60,13 @@ public:
             g.setColour (text);
             g.setFont (font (11.0f, true, 0.04f));
             g.drawFittedText (label, area.translated (0, 1), juce::Justification::centredTop, 2, 1.0f);
+        }
+        else if (textMode == Text::Both)
+        {
+            g.setColour (accentText); g.setFont (font (11.5f));
+            g.drawText (slider.getTextFromValue (slider.getValue()), area.withHeight (15), juce::Justification::centredTop);
+            g.setColour (text); g.setFont (font (11.0f, true, 0.04f));
+            g.drawText (label, area.withTop (area.getY() + 15).withHeight (14), juce::Justification::centredTop);
         }
         else if (textMode == Text::Value)
         {

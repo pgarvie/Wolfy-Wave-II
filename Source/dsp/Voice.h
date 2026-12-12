@@ -231,8 +231,18 @@ private:
         {
             int r = p.osc[o].range;
             if (o == 3 && p.osc4Lo) r = 0;
-            oscOffset[o] = rangeSemitones (r) + p.osc[o].freq;
+            oscOffset[o] = rangeSemitones (r) + p.osc[o].freq + p.osc[o].fine * 0.01f;
             types[o] = p.osc[o].src.type;
+        }
+
+        // panoramique par oscillateur (constant sur le bloc ; pan = 0 -> gains exactement 1)
+        float oscPanL[kNumOscillators], oscPanR[kNumOscillators];
+        for (int o = 0; o < kNumOscillators; ++o)
+        {
+            const float pn = clampf (p.osc[o].pan, -1.0f, 1.0f);
+            if (std::abs (pn) < 1.0e-6f) { oscPanL[o] = oscPanR[o] = 1.0f; continue; }
+            const float a = (0.5f + 0.5f * pn) * 0.5f * kPi;
+            oscPanL[o] = std::cos (a) * 1.41421356f; oscPanR[o] = std::sin (a) * 1.41421356f;
         }
 
         // ---- matrice de modulation : emplacements actifs (quantité mise à l'échelle de la destination) ----
@@ -457,10 +467,14 @@ private:
                 // mélangeur des oscillateurs et panoramique d'unisson
                 for (int i = 0; i < n; ++i)
                 {
-                    float mix = 0.0f;
-                    for (int o = 0; o < kNumOscillators; ++o) mix += s.out[o][i] * s.vol[o][i];
-                    s.sumL[i] += mix * panL[u];
-                    s.sumR[i] += mix * panR[u];
+                    float mixL = 0.0f, mixR = 0.0f;
+                    for (int o = 0; o < kNumOscillators; ++o)
+                    {
+                        const float v = s.out[o][i] * s.vol[o][i];
+                        mixL += v * oscPanL[o]; mixR += v * oscPanR[o];
+                    }
+                    s.sumL[i] += mixL * panL[u];
+                    s.sumR[i] += mixR * panR[u];
                 }
             }
         }
@@ -553,7 +567,10 @@ private:
                 for (int o = 0; o < kNumOscillators; ++o)
                 {
                     osc[u][o].select (p.osc[o].src.type);
-                    osc[u][o].noteOn ({ vel, (float) midiNote, p.drift <= 0.0005f && u == 0 ? 0.0 : (double) rng.unipolar(), true });
+                    {
+                    const double ph = (p.drift <= 0.0005f && u == 0) ? 0.0 : (double) rng.unipolar();   // même tirage qu'avant
+                    osc[u][o].noteOn ({ vel, (float) midiNote, p.osc[o].rndPhase ? ph : 0.0, true });
+                }
                 }
             filterL.reset(); filterR.reset(); filter2L.reset(); filter2R.reset();
             sLogCut2 = std::log2 (std::max (20.0f, p.cutoff2)); sRes2 = p.resonance2;

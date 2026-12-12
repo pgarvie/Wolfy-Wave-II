@@ -35,7 +35,11 @@ namespace ParamID
     inline constexpr const char* osc1Shape = "osc1Shape", *osc2Shape = "osc2Shape", *osc3Shape = "osc3Shape", *osc4Shape = "osc4Shape";
     inline constexpr const char* osc1Level = "osc1Level", *osc2Level = "osc2Level", *osc3Level = "osc3Level", *osc4Level = "osc4Level";
     inline constexpr const char* osc1On = "osc1On", *osc2On = "osc2On", *osc3On = "osc3On", *osc4On = "osc4On";
-    inline constexpr const char* osc2Freq = "osc2Freq", *osc3Freq = "osc3Freq", *osc4Freq = "osc4Freq";
+    inline constexpr const char* osc1Freq = "osc1Freq", *osc2Freq = "osc2Freq", *osc3Freq = "osc3Freq", *osc4Freq = "osc4Freq";
+    // Contrôles par oscillateur de Wolfy Wave II : PAN, FINE (cents), RND PHASE
+    inline constexpr const char* oscPan[4]  = { "osc1Pan", "osc2Pan", "osc3Pan", "osc4Pan" };
+    inline constexpr const char* oscFine[4] = { "osc1Fine", "osc2Fine", "osc3Fine", "osc4Fine" };
+    inline constexpr const char* oscRnd[4]  = { "osc1Rnd", "osc2Rnd", "osc3Rnd", "osc4Rnd" };
     inline constexpr const char* sync2 = "sync2", *ring2 = "ring2", *sync3 = "sync3", *ring3 = "ring3", *osc4Lo = "osc4Lo", *osc4Kbd = "osc4Kbd";
     // X-MOD
     inline constexpr const char* xmod = "xmod";

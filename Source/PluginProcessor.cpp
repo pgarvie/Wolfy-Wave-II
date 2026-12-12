@@ -231,6 +231,7 @@ static void migrateState (juce::ValueTree& vt, int fromVersion)
     // 4 -> 5 (livraison D) : ajout du filtre 2, d'ENV 3, du LFO 2 général et de la matrice (valeurs par défaut = neutres).
     //      Les anciens paramètres supprimés (PWM · SHAPE MOD : pwmSource/pwmIntensity/osc*Pwm, rétroaction : fbLevel/fbOn)
     //      sont ignorés au chargement : un ancien état perd ses routages PWM et sa rétroaction.
+    // 5 -> 6 (Wolfy Wave II, W2-1) : ajout par oscillateur de oscNPan / oscNFine / oscNRnd et de osc1Freq (défauts neutres : centre, 0 ct, phases aléatoires, 0 st).
     juce::ignoreUnused (fromVersion);
     vt.setProperty ("stateVersion", kStateVersion, nullptr);
 }

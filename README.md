@@ -1,45 +1,114 @@
-# Wolfy Wave II — PLEXIS Labs (v0.6.0+)
+# Wolfy Wave II — PLEXIS Labs (v0.7.0, livraison W2-1 : châssis Workstation, page OSC)
 
-Synthétiseur Workstation modulaire **VA + Wavetable à 4 sources**, dérivé du moteur DSP de *Wolfy Wave* (v0.6.0) et inaugurant la nouvelle architecture d'interface multi-pages de PLEXIS Labs (VST3 Windows, JUCE 8.0.4 + CMake).
+**Wolfy Wave II** reprend l'armature de Wolfy Wave (révision C v0.5.0, version officielle) à partir de la révision D v0.6.0, avec le châssis Workstation multi-pages de la lignée PLEXIS Labs.
 
-Le moteur DSP reste en en-têtes C++17 purs (`Source/dsp`, espace de noms `plexis`), strictement indépendant de JUCE et testable en ligne de commande.
+## Livraison W2-1 (v0.7.0)
+- **Bandeau fixe** : logo, onglets `PRESETS | EDITOR | OPTIONS`, préset (< nom >, INIT), vu-mètres L/R, voyants de voix. **Barre basse fixe** : molettes + clavier do2-do7.
+- **EDITOR > OSC** : grille 2×2 de quatre boîtes d'oscillateur (ON, source VA / WAVETABLE, aperçu en direct, LEVEL, PAN, OCTAVE, SEMITONE, FINE, RND PHASE ; SHAPE + forme d'onde en VA ; POSITION, WARP AMT, PHASE, SMOOTH en wavetable ; SYNC / RING, LO / KBD, X-MOD) et colonne **VOICE** (MONO/POLY, LEGATO, polyphonie, unisson, MASTER, GLIDE, TUNE, DETUNE, SPREAD, DRIFT, VEL→AMP, MOD MIX, NOISE blanc↔rose, TRANSPOSE, BEND, AUTO DAMP, OSC MOD, OSC 4 CTRL).
+- **Edit WT** (par oscillateur wavetable) : vue 3D détaillée, choix de table, IMPORT WAV, WARP MODE, WARP AMT, caractère SMOOTH | PPG.
+- **Moteur** (neutre par défaut, bit à bit identique à D) : PAN par oscillateur (loi à puissance constante), FINE ±100 ct, SEMITONE aussi sur OSC 1, RND PHASE (désactivé : phase 0 à chaque note).
+- **PRESETS** : liste des 25 préréglages (navigateur à catégories : W2-4). **OPTIONS** : LIMITER, A-440.
+- Pages FILTERS / MOD / FX : panneaux de D transférés tels quels en attendant W2-2 (graphe de réponse, routage, FEEDBACK), W2-3 (matrice à 16 emplacements, macros) et W2-4 (chaîne d'effets, EQ).
+- Construction GitHub Actions : VST3 seulement (`.github/workflows/build-windows.yml`, artefact `WolfyWaveII-VST3-Windows-x64`). Standalone désactivé par défaut (`-DWOLFY_BUILD_STANDALONE=ON` pour le réactiver).
+- Identité du plugin : « Wolfy Wave II », code `WlW2`, bundle `com.plexislabs.wolfywave2` (distinct de Wolfy Wave v0.5.0).
 
-## Construction (VST3 uniquement durant le développement)
-- **GitHub Actions** : `.github/workflows/build-windows.yml` — exécute d'abord les tests DSP (`WolfyWaveIIDspTests`), puis compile le plugin VST3 (`WolfyWaveII-VST3-Windows-x64` $\rightarrow$ `Wolfy Wave II.vst3`).
-- **Compilation locale** : `cmake -B build -A x64 && cmake --build build --config Release` (`-DJUCE_DIR=...` pour une copie locale de JUCE ; ajouter `-DWOLFY2_BUILD_STANDALONE=ON` lorsque le Standalone sera prêt).
-- **Tests DSP** : `g++ -O2 -std=c++17 -Wall -ISource tests/dsp_tests.cpp -o dsp_tests && ./dsp_tests`
-- **Installation** : Copier `Wolfy Wave II.vst3` dans `C:\Program Files\Common Files\VST3\`. Aucun conflit avec `Wolfy Wave` (identifiant `Wlf2` distinct).
+---
+(Documentation historique de Wolfy Wave ci-dessous.)
 
-## Identité du plugin (Isolée de Wolfy Wave I)
-- **Produit** : `Wolfy Wave II`
-- **Code Fabricant / Plugin** : `Plxs` / `Wlf2` (distinct de `WlfW`)
-- **Bundle ID** : `com.plexislabs.wolfywave2`
-- **Catégorie** : `Instrument|Synth`
-- **État APVTS** : `WolfyWaveIIState` (recommandé dans `PluginProcessor.cpp`)
+# Wolfy Wave — PLEXIS Labs (v0.6.0, livraison D : matrice, 2 filtres, 3 enveloppes, 2 LFO)
 
-## Architecture & Fonctions (Socle hérité de Wolfy Wave v0.6.0)
-- **Moteur des Sources (`Source/dsp/ISource.h`, `OscSource.h`)** :
-  - `AnalogSource` : Oscillateurs PolyBLEP 6 formes, SHAPE modulable, SYNC/RING.
-  - `WavetableSource` : 64 trames × 2048 échantillons, analyse FFT avec **11 mipmaps** anti-repliement, 30 tables d'usine + import `.wav` (`USER`), modes `SMOOTH | PPG`, et `WARP` (`Bend ±`, `Sync`, `PWM`, `Mirror`, `Flip`).
-  - Emplacements réservés dans `SourceTypes.h` : `FM`, `Sample`, `Additive`, `Physical`.
-- **Chaîne de Voix & Effets** :
-  - Polyphonie 1–12 voix, modes `MONO / POLY / LEGATO`, `UNISON` 1–7 voix (normalisation $1/\sqrt{U}$ + `DRIFT`), `AUTO DAMP` (4 ms).
-  - Double filtre `F1 | F2` (`Ladder 24 ZDF`, `Ladder 12 SVF`, `Band-pass`, routage `SERIAL | PARALLEL`) + retour `FILTER FEEDBACK` (avec passe-haut 10 Hz).
-  - Suréchantillonnage interne $\times 2$ avec décimateur FIR Kaiser (63 coefficients).
-  - Matrice de modulation (jusqu'à 16 slots), enveloppes RC multipoints, LFOs synchronisables au tempo, distorsion (`tanh` dans le domaine $\times 2$) et chorus stéréo (`I / II / I+II`).
+Synthétiseur polyphonique **VA + wavetable à 4 sources** (cible v1.0) ; hérité du moteur de Monty, synthé virtuel analogique à **4 oscillateurs** (VST3 Windows + Standalone), JUCE 8.0.4 + CMake.
+Dérivé de Monty v1.0.0 (lui-même dérivé de BOB v1.0.0) : moteur DSP en en-têtes C++ purs (`Source/dsp`, espace de noms `plexis`), testable sans JUCE.
 
-## Objectifs de la révision Workstation (`Wolfy Wave II`)
-1. Migration de l'interface vers la disposition modulaire **Workstation Multi-Pages** (inspirée de *Genesix* et *KONG M100*) :
-   - Onglet `[OSC]` : Grille 2×2 des 4 oscillateurs + colonne `VOICE` à droite + bouton `Edit WT` pour la vue 3D détaillée.
-   - Onglet `[FILTERS]` : Grand graphe temps réel + `F1/F2` + `ROUTING` + `FILTER FEEDBACK`.
-   - Onglet `[MOD]` : Enveloppes, LFOs, Macros et Matrice de modulation unifiés sur une vue claire.
-   - Onglet `[FX]` : Chaîne d'effets modulable + `EFFECT ORDER`.
-   - Onglet `[PRESETS]` : Navigateur moderne par catégories et tags.
-2. Préparation du châssis pour les futures étapes de la lignée :
-   - **Chowny FM** (`OscSourceKind::FM` 4-opérateurs + 4 filtres NRG 16 pôles + enveloppes bouclables)
-   - **Ross EMU** (`OscSourceKind::Sample` WAV/SF2/SFZ + Key Zones + 20 Choke Groups)
-   - **Peter Fairbright** (`OscSourceKind::Additive` Re-synthèse FFT 64/96 partiels)
-   - **Julius SurReality** (`OscSourceKind::Physical` Sondius/VL-1 + Patchwork 16 couches + import `.SeerBankset`)
+**Statut : livraison A (moteur wavetable, 30 tables d'usine, import .wav) — sans interface graphique dédiée : les paramètres `srcN…` se pilotent par l'automation du DAW ou l'interface générique ; le volet OSCILLATORS (maquette) est la livraison B.** Le son VA est identique à Monty (vérifié bit à bit).
+Maquette cible : `docs/wolfy_wave_maquette_v1.0.png`.
+
+## Construction
+- GitHub Actions : `.github/workflows/build-windows.yml` (tests DSP, puis VST3 et Standalone en parallèle ; artefacts `WolfyWave-VST3-Windows-x64` et `WolfyWave-Standalone-Windows-x64`).
+- Local : `cmake -B build -A x64 && cmake --build build --config Release` (`-DJUCE_DIR=...` pour une copie locale de JUCE).
+- Tests DSP : `g++ -O2 -std=c++17 -Wall -ISource tests/dsp_tests.cpp -o dsp_tests && ./dsp_tests`
+
+## Fonctions
+- **CONTROLLERS** : Tune, Glide, Mod Mix, OSC MOD, OSC 4 CTRL ; LFO 1 (7 formes, Rate synchronisable au tempo, Delay) ; TRANSPOSE ±2 octaves ; BEND (±0 à ±24 demi-tons).
+- **OSCILLATOR BANK** : 4 oscillateurs, chacun avec Range, Waveform (6 formes), Shape, Level, ON et un interrupteur PWM. Frequency sur OSC 2-4. SYNC/RING sur OSC 2 et OSC 3 (maître = OSC 1). OSC 4 : LO et KBD. Bande **PWM · SHAPE MOD** (source MAN / ENV / LFO 1 / LFO 2, INTENSITY, vitesse du LFO 2) et **X-MOD** (OSC 1 → OSC 2, FM linéaire).
+- **MIXER** : NOISE (blanc ↔ rose), FEEDBACK (sortie → filtre), voyant OVERLOAD.
+- **MODIFIERS** : Ladder 24 / Ladder 12 / passe-bande ; Cutoff, Emphasis, Amount of Contour ; KBD 1/2, Filter Mod ; Filter et Loudness Contour (A, D, S, R, VEL).
+- **VOICES** : MONO / POLY, LEGATO (MONO seulement), 1–12 voix, unisson 1–7, Detune, Spread, Drift, VEL→AMP, AUTO DAMP.
+- **EFFECTS** : DISTORTION (Dist, Tone, Level, ON) puis CHORUS I / II / I+II (Rate, Mix).
+- **OUTPUT** : Volume, Limiter, A-440, vumètres L/R.
+- **Panneau de jeu** : molettes Pitch et Mod, GLIDE, RELEASE, clavier do2–do7. 21 préréglages d'usine.
+- Fenêtre redimensionnable (échelle mémorisée).
+
+## Architecture des sources (M2)
+- `dsp/ISource.h` : interface (`prepare`, `reset`, `noteOn`, `noteOff`, `render(bloc)`, `getParamDescriptors`) ; état propre à chaque voix et unisson ; entrées par échantillon (incrément de phase, paramètres, SYNC) ; canal de modulation audio réservé (non exposé).
+- `dsp/SourceTypes.h` : registre des types (Analog, Wavetable ; Fm / Sample / Additive / Physical réservés), descripteurs P1–P8 (nom, plage, unité, affichage), `SourceSettings` (type + P1–P8 + bloc de données), compteurs 2/2/3 et routage « tout en parallèle » en placemark.
+- `dsp/AnalogSource.h` : moteur VA de Monty derrière l'interface (P1 = forme, P2 = SHAPE). `dsp/OscSource.h` : emplacement de source d'une rangée (type réservé = silence).
+- `Voice::render` : trois passes par blocs (contrôle, sources dans l'ordre de dépendance OSC 4 → 1 → 2 → 3, mélange/filtre/VCA). Sortie identique bit à bit à Monty sur 48 patchs, tailles de bloc hôte indépendantes.
+- Plugin : paramètres `src1Type`..`src4Type` (VA / WAVETABLE), état `stateVersion = 4` avec `migrateState`.
+
+## Wavetable (livraison A)
+- **Table** = 64 trames × 2048 échantillons. Chaque trame est analysée par FFT et resynthétisée en **11 mipmaps** limités en bande (1023 → 1 harmonique) : aucun repliement quand la note monte. Lecture par interpolation cubique ; composante continue supprimée.
+- **Paramètres par source** (ids `srcNTable`, `srcNPosition`, `srcNPhase`, `srcNSmooth`, `srcNCharacter`, `srcNType` = WAVETABLE) : TABLE (0–29 usine, 30 = USER), POSITION (trame 0–63), PHASE, SMOOTH, caractère SMOOTH | PPG. WARP (Bend ±, Sync, PWM) et WARP AMT : livraison C.
+- **SMOOTH** : fraction f entre deux trames → mélange t = clamp(0,5 + (f − 0,5) / SMOOTH). 100 % = fondu linéaire ; 0 % = saut net à mi-chemin.
+- **PPG** : trame la plus proche (pas d'interpolation entre trames), phase tenue par paliers de 1/128 de cycle, amplitude 8 bits. Le crénelage vient de cette quantification.
+- **SYNC** : une source WT est maître de SYNC/RING comme les autres. Esclave, la remise de phase est brute, sans correction de discontinuité (livraison C, avec tests d'aliasing dédiés).
+- **Tables d'usine** (générées par code, crête 0,9 par trame) : BASIC (SINE > SAW, SINE > SQUARE, SAW > SQUARE, TRIANGLE > SAW, ODD > EVEN), PWM (PULSE WIDTH, PWM SAW), VOICE (VOWELS AEIOU, CHOIR), HARM (OVERTONE SWEEP, ORGAN, SPECTRAL TILT), FILTER (LOWPASS SWEEP, BANDPASS SWEEP, FORMANT PEAK), FM (FM 1:2, FM 1:3, FM 2:3, BELL, METAL), DIGITAL (FOLD SINE, FOLD TRIANGLE, TANH DRIVE, BITCRUSH, DECIMATE, PHASE WARP, SYNC SAW, RING SINE), PPG (RANDOM SPECTRA, PPG ANCHORS).
+- **Import .wav** (`WolfyWaveProcessor::importWavetable`, interface : livraison B) — la table importée devient « USER » de la source choisie et est **sauvegardée dans l'état du plugin**.
+  - Formats : PCM 8 / 16 / 24 / 32 bits, flottant 32 / 64 bits ; mono ou multicanal (mélange moyen) ; toute fréquence d'échantillonnage.
+  - Taille de trame : chunk `clm ` (Serum) s'il existe (puissance de 2, 64–8192) ; sinon un fichier de 4096 échantillons ou plus est découpé en trames de 2048 (le reste final < 2048 est ignoré) ; un fichier plus court est un **seul cycle** rééchantillonné à 2048.
+  - Chaque trame est ramenée à 2048 échantillons (FFT si la longueur est une puissance de 2, interpolation cubique sinon). N trames sources → 64 par interpolation linéaire entre trames voisines (1 cycle → 64 copies ; plus de 64 → sous-échantillonnage).
+  - Continu supprimé par trame ; normalisation globale à une crête de 0,9 (dynamique relative entre trames conservée).
+- **Démo audio** : `tools/render_wavetable_demo.cpp` rend un balayage de POSITION sur 7 tables, puis deux passages en mode PPG.
+- **Tests** : `tests/dsp_tests.cpp` (moteur, sans JUCE) et `tests/headless_processor_test.cpp` (processeur : chargement des tables, import, état ; `-DWOLFY_BUILD_HEADLESS_TEST=ON`).
+
+## Panneau OSCILLATORS (livraison B)
+- Palette cyan (PlexisTheme) ; panneau « OSCILLATORS » avec 4 onglets de source (« 1 · VA » … « 4 · WAVETABLE »), le contrôle de type et les réglages communs (RANGE, FREQUENCY, LEVEL, ON, SYNC/RING ou LO/KBD) de la source sélectionnée.
+- Source VA : forme d'onde, SHAPE, PWM + aperçu de la forme. Source WAVETABLE : ◀ table ▶ (30 tables + USER), compteur NN / 30, IMPORT WAV, affichage 3D (cascade) avec trame courante, barre FRAME n / 64 (glisser dans l'affichage = POSITION), POSITION, PHASE, SMOOTH, CHARACTER SMOOTH | PPG.
+- La matrice de modulation (livraison D) n'est pas affichée tant qu'elle ne fonctionne pas.
+- La source sélectionnée est mémorisée dans l'état (`uiSource`).
+- Outil de contrôle visuel : `WolfyRenderUi` (option `WOLFY_BUILD_HEADLESS_TEST`) écrit l'interface en PNG.
+
+## WARP (livraison C)
+Rangée WARP MODE + bouton WARP AMT par source wavetable. Neutre (sortie strictement identique) si MODE = OFF ou AMT = 0.
+| Mode | Effet (a = WARP AMT) |
+|---|---|
+| BEND + / BEND − | déformation de la phase p' = p^(1+3a) / 1−(1−p)^(1+3a) |
+| SYNC | esclave virtuel : la trame est rejouée de 1 à 8 fois par cycle (p' = frac(p·(1+7a))) |
+| PWM | la première moitié de la trame est lue sur une durée w = 0,5 − 0,45a |
+| MIRROR | mélange avec la trame lue en demi-cycle aller-retour (sinus → sinus redressé à 100 %) |
+| FLIP | mélange avec la trame lue à l'envers (renversement horizontal) |
+
+Anti-repliement : le niveau de mipmap tient compte de la pente maximale de la déformation ; BEND ±, PWM et MIRROR (coudes) sont évalués 4 fois par échantillon (moyenne en boîte). Mesuré par les tests à 2 kHz, WARP 100 %, table riche, après décimation ×2 du moteur : repliement ≤ −41 dB (−47 dB SYNC, −56 dB FLIP) ; sans la moyenne, MIRROR/PWM/BEND donnaient −27 à −36 dB.
+
+**SYNC esclave** (remise de phase par la source maître, aussi sur wavetable) : saut D = y(0) − y(phase) corrigé par PolyBLEP, avant et après le saut. Limites connues : pas de correction en mode PPG (crénelage voulu) ni pour une remise sur le tout premier échantillon d'un bloc (partie « avant » dans le bloc précédent) ; gain mesuré ≈ 4 dB de repliement en moins (maître 600 Hz, esclave ×2,2, table riche, à fréquence de base).
+
+## Matrice, filtres, enveloppes, LFO (livraison D)
+- **Matrice de modulation** : 4 sources (LFO 1, LFO 2, ENV 2, ENV 3) × 8 emplacements stockés (4 visibles, pages 1-4 / 5-8). Chaque emplacement = destination + quantité bipolaire -100 %…+100 %. Les emplacements d'une même destination s'additionnent.
+  Destinations : PITCH (toutes les sources), F1/F2 CUTOFF et EMPHASIS, et par source : PITCH, LEVEL et ses paramètres (VA : SHAPE ; WT : POSITION, WARP AMT, PHASE, SMOOTH). Les destinations qui n'ont pas de sens pour le type de source courant sont ignorées. Étendues à 100 % : pitch ±12 demi-tons, cutoff ±5 octaves, autres = pleine plage.
+  La PWM est désormais « OSC n SHAPE » dans la matrice (l'ancien bloc PWM · SHAPE MOD a disparu).
+- **FILTER** : onglets F1 | F2 (type Ladder 24 / Ladder 12 / Band-pass, CUTOFF, EMPHASIS, AMOUNT OF CONTOUR = ENV 2, KBD 1/2 par filtre), routage SERIAL | PARALLEL (parallèle = moyenne des deux), FILTER MOD (molette) pour les deux. F2 est éteint par défaut.
+- **ENVELOPES** : AMP (volume, fixe), ENV 2 (contour de filtre par défaut), ENV 3 (générale, avec VEL).
+- **LFO** : LFO 1 et LFO 2 identiques (7 formes, sync tempo, RATE, DELAY), tous deux sources de matrice.
+- **Rétroaction retirée** du mélangeur. Les anciens états perdent leurs routages PWM et leur rétroaction (version d'état 5).
+
+## Identité du plugin
+PLUGIN_CODE `WlfW`, fabricant `Plxs`, bundle `com.plexislabs.wolfywave`, état APVTS `WolfyWaveState` avec `stateVersion = 4`. Les réglages sauvegardés de Monty ne sont pas compatibles (autre identité).
+
+## Feuille de route (non implémentée, mais non bloquée)
+`Source/dsp/OscSource.h` est la jonction de sources interchangeables (`OscSourceKind::Analog` pour l'instant) : wavetable, PCM puis FM s'y brancheront par oscillateur. Séquenceur / arpégiateur : phase 2.
+
+## Interprétations à connaître
+- SYNC / RING : le maître est toujours OSC 1.
+- PWM : la forme effective = Shape + INTENSITY·(1−Shape)·source (ENV = enveloppe du filtre, LFO 1/2 ramenés à 0…1). Sur les formes non impulsionnelles, la modulation agit sur le Shape (repli / 2e dent de scie).
+- MOD MIX et molette Mod comme dans BOB ; OSC 4 CTRL actif par défaut (OSC 4 devient la source de modulation).
+- X-MOD : facteur de FM = 1 + X-MOD·2·OSC 1, borné à 0…3 ; la hauteur moyenne est inchangée.
+- TRANSPOSE agit sur la hauteur suivant le clavier et sur le suivi de clavier du filtre, pas sur OSC 4 quand KBD est coupé.
+- AUTO DAMP : une voix volée ou redéclenchée s'éteint en 4 ms à son ancienne hauteur avant la nouvelle note.
+- DISTORTION : tanh dans le domaine ×2, avant le chorus. CHORUS : modes I / II / I+II, deux LFO en opposition (L/R) ; réglages de profondeur interprétés (voir `Effects.h`).
+- Les valeurs par défaut reproduisent la maquette, dont OSC 3 SYNC allumé. Le préréglage « Mono Brass » est en POLY, comme sur la maquette.
+- BEND est un afficheur LCD ; le menu clic droit de BOB sur la molette est supprimé.
+- Correctif hérité de BOB : un dépassement du limiteur de sortie a été corrigé.
 
 ## Validation
-Tests autonomes (`tests/dsp_tests.cpp`) couvrant l'anti-repliement (mipmaps + box-averaged Warp ≤ −41 dB, PolyBLEP), la théorie de Bessel (X-MOD), les filtres ZDF, la stabilité sur fuzzing et l'absence d'allocation sur le fil audio.
+`tests/dsp_tests.cpp` : plus de 120 contrôles sur signaux synthétiques (oscillateurs, filtres, enveloppes, hauteur, SYNC/RING, PWM, X-MOD comparé à la théorie de Bessel, transposition, MONO/legato, AUTO DAMP, distorsion, chorus, fuzz de 40 patchs, stabilité pire cas). CPU mesuré : ≈11 % d'un cœur (8 voix), ≈40-45 % pire cas.
+Le plugin complet (VST3 + Standalone) compile sous Linux ; la capture ci-dessus vient de ce binaire sous Xvfb. Non testé dans un DAW réel.

@@ -37,6 +37,9 @@ struct OscSettings
     float    freq  = 0.0f;      // demi-tons, ±7 (OSC 2-4 ; OSC 1 = référence d'accord)
     float    level = 0.8f;      // 0..1 (potentiomètre du mélangeur, courbe quadratique)
     bool     on    = true;      // interrupteur ON de la rangée
+    float    pan   = 0.0f;      // -1..+1 : panoramique de la rangée (0 = centre, gain exactement neutre)
+    float    fine  = 0.0f;      // cents, ±100 (s'ajoute à freq)
+    bool     rndPhase = true;   // true = phases de départ aléatoires (comportement d'origine) ; false = phase 0 à chaque note
 
     // Accès commodes pour une source Analog (VA)
     Waveform wave() const              { return (Waveform) (int) std::lround (src.p[AnalogParam::Waveform]); }

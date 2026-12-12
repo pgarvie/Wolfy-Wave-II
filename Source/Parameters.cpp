@@ -150,6 +150,18 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         l.add (pct (levels[o], (n + " Level").toRawUTF8(), defLevel[o]));
         l.add (toggle (ons[o], (n + " On").toRawUTF8(), true));
     }
+    l.add (semis (ParamID::osc1Freq, "Osc1 Frequency", 7.0f, 0.0f));
+    for (int o = 0; o < 4; ++o)
+    {
+        const String n (names[o]);
+        l.add (std::make_unique<APF> (ParameterID { ParamID::oscPan[o], 1 }, (n + " Pan").toRawUTF8(), NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f,
+                                      AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
+                                          { const int p = (int) std::lround (v * 100.0f); return p == 0 ? String ("C") : (p < 0 ? "L " + String (-p) : "R " + String (p)); })));
+        l.add (std::make_unique<APF> (ParameterID { ParamID::oscFine[o], 1 }, (n + " Fine").toRawUTF8(), NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f,
+                                      AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
+                                          { const int c = (int) std::lround (v); return (c > 0 ? String ("+") : String()) + String (c) + " ct"; })));
+        l.add (toggle (ParamID::oscRnd[o], (n + " Random Phase").toRawUTF8(), true));
+    }
     l.add (semis (ParamID::osc2Freq, "Osc2 Frequency", 7.0f, 0.07f));
     l.add (semis (ParamID::osc3Freq, "Osc3 Frequency", 7.0f, -0.05f));
     l.add (semis (ParamID::osc4Freq, "Osc4 Frequency", 7.0f, 0.12f));
@@ -290,7 +302,9 @@ const std::vector<const char*>& allParameterIds()
         osc1Range, osc2Range, osc3Range, osc4Range, osc1Wave, osc2Wave, osc3Wave, osc4Wave,
         osc1Shape, osc2Shape, osc3Shape, osc4Shape, osc1Level, osc2Level, osc3Level, osc4Level,
         osc1On, osc2On, osc3On, osc4On,
-        osc2Freq, osc3Freq, osc4Freq, sync2, ring2, sync3, ring3, osc4Lo, osc4Kbd,
+        osc1Freq, osc2Freq, osc3Freq, osc4Freq,
+        oscPan[0], oscPan[1], oscPan[2], oscPan[3], oscFine[0], oscFine[1], oscFine[2], oscFine[3], oscRnd[0], oscRnd[1], oscRnd[2], oscRnd[3],
+        sync2, ring2, sync3, ring3, osc4Lo, osc4Kbd,
         xmod, lfo2Wave, lfo2Sync, lfo2Rate, lfo2Delay,
         noiseLevel, noiseOn, noiseColor,
         filterType, cutoff, emphasis, contourAmt, kbd1, kbd2, filterMod,
@@ -346,7 +360,11 @@ void fillSynthParams (const ParamPointers& pp, plexis::SynthParams& sp, double b
         sp.osc[o].level = f (levels[o]);
         sp.osc[o].on    = b (ons[o]);
     }
-    sp.osc[0].freq = 0.0f;                       // OSC 1 = référence d'accord
+    sp.osc[0].freq = f (ParamID::osc1Freq);      // OSC 1 : 0 par défaut (référence d'accord)
+    for (int o = 0; o < kNumOscillators; ++o)
+    {
+        sp.osc[o].pan = f (ParamID::oscPan[o]); sp.osc[o].fine = f (ParamID::oscFine[o]); sp.osc[o].rndPhase = b (ParamID::oscRnd[o]);
+    }
     sp.osc[1].freq = f (ParamID::osc2Freq);
     sp.osc[2].freq = f (ParamID::osc3Freq);
     sp.osc[3].freq = f (ParamID::osc4Freq);

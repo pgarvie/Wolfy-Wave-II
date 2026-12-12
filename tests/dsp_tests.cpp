@@ -1522,6 +1522,49 @@ static double rmsDiff (const Buf& a, const Buf& b)
     return std::sqrt (d / (double) std::max<size_t> (1, n));
 }
 
+// ---------------------------------------------------------------------------------------------
+//  Contrôles par oscillateur (Wolfy Wave II) : PAN, FINE, SEMITONE sur OSC 1, RND PHASE
+// ---------------------------------------------------------------------------------------------
+static void testOscControls()
+{
+    std::printf ("\n== Controles par oscillateur : PAN / FINE / SEMITONE / RND PHASE ==\n");
+    auto stereo = [] (const SynthParams& p, int note, double dur, Buf& l, Buf& r)
+    {
+        SynthEngine e; e.prepare (SR); e.setParams (p); e.noteOn (note, 1.0f);
+        Buf L, R, bl (256), br (256);
+        const int blocks = (int) std::ceil ((0.25 + dur) * SR / 256.0);
+        for (int b = 0; b < blocks; ++b) { e.render (bl.data(), br.data(), 256); L.insert (L.end(), bl.begin(), bl.end()); R.insert (R.end(), br.begin(), br.end()); }
+        l.assign (L.begin() + (long) (0.25 * SR), L.end()); r.assign (R.begin() + (long) (0.25 * SR), R.end());
+    };
+    Buf cl, cr, ll, lr, rl, rr;
+    SynthParams p = cleanParams(); p.osc[0].level = 0.3f;   // niveau bas : evite la saturation douce du melangeur
+    stereo (p, 57, 0.5, cl, cr);
+    p.osc[0].pan = -1.0f; stereo (p, 57, 0.5, ll, lr);
+    p.osc[0].pan = +1.0f; stereo (p, 57, 0.5, rl, rr);
+    CHECK (std::abs (rms (cl) - rms (cr)) < 1e-6, "PAN centre : L = R (%.4f / %.4f)", rms (cl), rms (cr));
+    CHECK (rms (lr) < 1e-4 * rms (ll) && rms (rl) < 1e-4 * rms (rr), "PAN -1 / +1 : canal oppose silencieux (R %.2e / L %.2e)", rms (lr), rms (rl));
+    CHECK (std::abs (db (rms (ll)) - db (rms (cl)) - 3.01) < 0.1, "PAN loi puissance constante : cote plein = +3 dB vs centre (%.2f dB)", db (rms (ll)) - db (rms (cl)));
+    {   // FINE
+        SynthParams q = cleanParams(); q.osc[0].fine = 100.0f;
+        auto x = playNote (q, 69, 1.0); const double e = 440.0 * std::exp2 (1.0 / 12.0), f = peakFreq (x, e * 0.97, e * 1.03);
+        CHECK (std::abs (f - e) < 0.3, "FINE +100 ct : pic a %.2f Hz (attendu %.2f)", f, e);
+        q.osc[0].fine = -50.0f; q.osc[0].freq = 7.0f;
+        auto y = playNote (q, 69, 1.0); const double e2 = 440.0 * std::exp2 (6.5 / 12.0), f2 = peakFreq (y, e2 * 0.97, e2 * 1.03);
+        CHECK (std::abs (f2 - e2) < 0.3, "OSC 1 SEMITONE +7 st et FINE -50 ct : pic a %.2f Hz (attendu %.2f)", f2, e2);
+    }
+    {   // RND PHASE : off = phase 0 (comme DRIFT = 0), on = phase aleatoire (DRIFT > 0)
+        auto sample = [&] (bool rnd, float drift)
+        {
+            SynthParams q = cleanParams(); q.unisonVoices = 1; q.osc[0].rndPhase = rnd; q.drift = drift;
+            SynthEngine e; e.prepare (SR); e.setParams (q); e.noteOn (57, 1.0f);
+            Buf L (256), R (256); for (int k = 0; k < 2; ++k) e.render (L.data(), R.data(), 256);
+            return (double) L[100];
+        };
+        const double ref = sample (true, 0.0f), off = sample (false, 0.3f), on = sample (true, 0.3f);
+        CHECK (std::abs (off - ref) < 0.01 && std::abs (on - ref) > 0.02, "RND PHASE : echantillon %.4f (off, DRIFT 30 %%) / %.4f (on) / %.4f (phase 0 de reference)", off, on, ref);
+    }
+}
+
 static void testMatrix()
 {
     std::puts ("\n== Livraison D : matrice, filtre 2, ENV 3, LFO 2 ==");
@@ -1642,6 +1685,7 @@ int main()
     testWavetable();
     testWarp();
     testMatrix();
+    testOscControls();
     testFuzz(); benchCpu();
     std::printf ("\n%s (%d échec(s))\n", failures ? "ÉCHECS" : "TOUS LES TESTS PASSENT", failures);
     return failures ? 1 : 0;
