@@ -232,7 +232,23 @@ static void migrateState (juce::ValueTree& vt, int fromVersion)
     //      Les anciens paramètres supprimés (PWM · SHAPE MOD : pwmSource/pwmIntensity/osc*Pwm, rétroaction : fbLevel/fbOn)
     //      sont ignorés au chargement : un ancien état perd ses routages PWM et sa rétroaction.
     // 5 -> 6 (Wolfy Wave II, W2-1) : ajout par oscillateur de oscNPan / oscNFine / oscNRnd et de osc1Freq (défauts neutres : centre, 0 ct, phases aléatoires, 0 st).
-    juce::ignoreUnused (fromVersion);
+    // 6 -> 7 (Wolfy Wave II, W2-2) : KEY TRACK continu (keyTrack / keyTrack2) remplace kbd1+kbd2 (1/3 + 2/3) ; les anciens états sont convertis.
+    //      Nouveaux paramètres neutres : filter1On (actif), drive1/drive2, filterBalance, fbLevel (rétroaction du filtre) = 0.
+    if (fromVersion < 7)
+    {
+        auto valueOf = [&vt] (const char* id, float def)
+        {
+            for (auto child : vt) if (child.getProperty ("id").toString() == id) return (float) child.getProperty ("value");
+            return def;
+        };
+        auto put = [&vt] (const char* id, float v)
+        {
+            for (auto child : vt) if (child.getProperty ("id").toString() == id) { child.setProperty ("value", v, nullptr); return; }
+            juce::ValueTree n ("PARAM"); n.setProperty ("id", id, nullptr); n.setProperty ("value", v, nullptr); vt.appendChild (n, nullptr);
+        };
+        put ("keyTrack",  (valueOf ("kbd1", 1.0f) > 0.5f ? 1.0f / 3.0f : 0.0f) + (valueOf ("kbd2", 0.0f) > 0.5f ? 2.0f / 3.0f : 0.0f));
+        put ("keyTrack2", (valueOf ("kbd1b", 0.0f) > 0.5f ? 1.0f / 3.0f : 0.0f) + (valueOf ("kbd2b", 0.0f) > 0.5f ? 2.0f / 3.0f : 0.0f));
+    }
     vt.setProperty ("stateVersion", kStateVersion, nullptr);
 }
 

@@ -147,6 +147,26 @@ int main()
         WolfyWaveProcessor n; n.setPlayConfigDetails (0, 2, 48000, 512); n.prepareToPlay (48000, 512);
         n.setStateInformation (blk.getData(), (int) blk.getSize());
         CHECK (n.apvts.state.getProperty ("stateVersion", 0).toString() == juce::String (kStateVersion), "etat : version %d apres chargement", kStateVersion);
+
+        // migration v6 -> v7 : kbd1 + kbd2 actifs => keyTrack = 1/3 + 2/3 = 1 ; kbd1 seul => 1/3
+        for (int variant = 0; variant < 2; ++variant)
+        {
+            auto vt = m.apvts.copyState();
+            for (int i = vt.getNumChildren(); --i >= 0;)
+            {
+                const auto id = vt.getChild (i).getProperty ("id").toString();
+                if (id == "keyTrack" || id == "keyTrack2") vt.removeChild (i, nullptr);
+            }
+            auto addP = [&] (const char* id, float v) { juce::ValueTree p ("PARAM"); p.setProperty ("id", id, nullptr); p.setProperty ("value", v, nullptr); vt.appendChild (p, nullptr); };
+            addP ("kbd1", 1.0f); addP ("kbd2", variant == 0 ? 1.0f : 0.0f); addP ("kbd1b", 0.0f); addP ("kbd2b", 0.0f);
+            vt.setProperty ("stateVersion", 6, nullptr);
+            juce::MemoryBlock mo; if (auto xe = vt.createXml()) juce::AudioProcessor::copyXmlToBinary (*xe, mo);
+            WolfyWaveProcessor q; q.setPlayConfigDetails (0, 2, 48000, 512); q.prepareToPlay (48000, 512);
+            q.setStateInformation (mo.getData(), (int) mo.getSize());
+            const float kt = q.apvts.getRawParameterValue ("keyTrack")->load();
+            const float want = variant == 0 ? 1.0f : 1.0f / 3.0f;
+            CHECK (std::abs (kt - want) < 0.01f, "migration v6->v7 (variante %d) : keyTrack %.3f (attendu %.3f)", variant, kt, want);
+        }
     }
 
     std::printf (failures ? "\n%d ECHEC(S)\n" : "\nTOUS LES TESTS HEADLESS PASSENT\n", failures);

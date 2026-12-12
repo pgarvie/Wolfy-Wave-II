@@ -10,6 +10,7 @@
 #include "gui/Controls.h"
 #include "gui/OscPanel.h"
 #include "gui/ModPanel.h"
+#include "gui/FilterGraph.h"
 
 using namespace PlexisTheme;
 
@@ -43,9 +44,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     static int boxX (int o) { return 12 + (o % 2) * 704; }
     static int boxY (int o) { return kPageY + (o / 2) * 300; }
     // déplacement des anciens panneaux (filtre, enveloppes, LFO, effets) vers la page EDITOR
-    static constexpr float kFiltDx = -1017.0f, kFiltDy = 30.0f;
     static constexpr float kEnvDx = -235.0f, kEnvDy = -374.0f;      // ENVELOPES (247,480) -> (12,106) ; LFO (799,480) -> (564,106)
-    static constexpr float kFxDx = -1339.0f, kFxDy = -374.0f;       // EFFECTS (1351,480) -> (12,106)
 
     explicit Content (WolfyWaveProcessor& p)
         : proc (p), presetModel (p), keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
@@ -54,6 +53,8 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         auto& s = proc.apvts;
         namespace C = ParamChoices;
         using K = IconSelector::Kind;
+        const char* fIds5[]   = { ParamID::fltA, ParamID::fltD, ParamID::fltS, ParamID::fltR, ParamID::fltVel };
+        const char* names5[]  = { "ATK", "DEC", "SUS", "REL", "VEL" };
 
         // ---- BANDEAU --------------------------------------------------------------
         mainTabs.onSelect = [this] (int i) { mainTab = i; setPage(); };
@@ -135,31 +136,35 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         modMix    = &make<Knob> (gOsc, s, ParamID::modMix, "MOD MIX");
         noiseKnob = &make<Knob> (gOsc, s, ParamID::noiseLevel, "NOISE");
         noiseOn   = &make<RockerSwitch> (gOsc, s, ParamID::noiseOn, "ON");
-        noiseColor = &make<NoiseColorStrip> (gOsc, s, ParamID::noiseColor);
+        noiseColor = &make<NoiseColorStrip> (gOpt, s, ParamID::noiseColor);
         transpose = &make<LcdChoice> (gOsc, s, ParamID::transpose);
         bend      = &make<LcdChoice> (gOsc, s, ParamID::bendRange);
         autoDamp  = &make<LedToggle> (gOsc, s, ParamID::autoDamp, "AUTO DAMP");
         oscMod    = &make<LedToggle> (gOsc, s, ParamID::oscMod, "OSC MOD");
         osc4Ctrl  = &make<LedToggle> (gOsc, s, ParamID::osc4Ctrl, "OSC 4 CTRL");
 
-        // ---- FILTER (F1 | F2) ----------------------------------------------------------
+        // ---- FILTERS : FILTER 1, FILTER 2, ROUTING, ENV 2 --------------------------------------------------
         const char* ftIds[] = { ParamID::filterType, ParamID::filter2Type }, *cuIds[] = { ParamID::cutoff, ParamID::cutoff2 },
                    *emIds[] = { ParamID::emphasis, ParamID::emphasis2 }, *coIds[] = { ParamID::contourAmt, ParamID::contourAmt2 },
-                   *k1Ids[] = { ParamID::kbd1, ParamID::kbd1b }, *k2Ids[] = { ParamID::kbd2, ParamID::kbd2b };
+                   *ktIds[] = { ParamID::keyTrack, ParamID::keyTrack2 }, *drIds[] = { ParamID::drive1, ParamID::drive2 },
+                   *onFIds[] = { ParamID::filter1On, ParamID::filter2On };
         for (int f = 0; f < 2; ++f)
         {
-            filterType[f] = &make<IconSelector> (gFilt, s, ftIds[f], K::FilterType);
+            filterOnSw[f] = &make<LedToggle> (gFilt, s, onFIds[f], "ON");
+            filterType[f] = &make<LcdChoice> (gFilt, s, ftIds[f]);
             cutoff[f]   = &make<Knob> (gFilt, s, cuIds[f], "CUTOFF");
-            emphasis[f] = &make<Knob> (gFilt, s, emIds[f], "EMPHASIS");
-            contour[f]  = &make<Knob> (gFilt, s, coIds[f], "AMOUNT OF\nCONTOUR");
-            kbd1[f] = &make<LedToggle> (gFilt, s, k1Ids[f], "KBD 1");
-            kbd2[f] = &make<LedToggle> (gFilt, s, k2Ids[f], "KBD 2");
+            emphasis[f] = &make<Knob> (gFilt, s, emIds[f], "RESONANCE");
+            drive[f]    = &make<Knob> (gFilt, s, drIds[f], "DRIVE");
+            keyTrack[f] = &make<Knob> (gFilt, s, ktIds[f], "KEY TRACK");
+            contour[f]  = &make<Knob> (gFilt, s, coIds[f], "ENV AMOUNT");
         }
-        filterMod = &make<LedToggle> (gFilt, s, ParamID::filterMod, "FILTER MOD");
-        filter2On = &make<RockerSwitch> (gFilt, s, ParamID::filter2On, "ON");
-        routing   = &make<RadioGrid> (gFilt, s, ParamID::filterSerial, C::routing, std::vector<juce::Point<int>> { { 0, 0 }, { 0, 22 } }, 110);
-        filterTabs.onSelect = [this] (int i) { fTab = i; updateTabs(); };
-        gFilt.push_back (&filterTabs); addAndMakeVisible (filterTabs);
+        routing    = &make<LcdChoice> (gFilt, s, ParamID::filterSerial);
+        balanceKnob = &make<Knob> (gFilt, s, ParamID::filterBalance, "BALANCE F1/F2");
+        fbKnob     = &make<Knob> (gFilt, s, ParamID::fbLevel, "FEEDBACK");
+        filterMod  = &make<LedToggle> (gFilt, s, ParamID::filterMod, "FILTER MOD");
+        for (int i = 0; i < 5; ++i) fltKnobF[i] = &make<Knob> (gFilt, s, fIds5[i], names5[i]);
+        filterGraph.getState = [this] { return graphState(); };
+        gFilt.push_back (&filterGraph); addAndMakeVisible (filterGraph);
 
         // ---- ENVELOPES (AMP | ENV 2 | ENV 3) ----------------------------------------------
         const char* fIds[] = { ParamID::fltA, ParamID::fltD, ParamID::fltS, ParamID::fltR, ParamID::fltVel };
@@ -205,8 +210,6 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         chorus2   = &make<ChorusPad> (gFx, s, ParamID::chorus2, "II");
         chRate    = &make<Knob> (gFx, s, ParamID::chorusRate, "RATE");
         chMix     = &make<Knob> (gFx, s, ParamID::chorusMix, "MIX");
-        fxTabs.onSelect = [this] (int i) { xTab = i; updateTabs(); };
-        gFx.push_back (&fxTabs); addAndMakeVisible (fxTabs);
 
         // ---- OPTIONS ----------------------------------------------------------
         limiter = &make<LedToggle> (gOpt, s, ParamID::limiter, "LIMITER");
@@ -265,6 +268,12 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         wtEdit = juce::jlimit (-1, 3, (int) proc.apvts.state.getProperty ("uiWtEdit", -1));   // (outil de rendu) vue détaillée ouverte
         layout();
         setPage();
+        // (outil de rendu) séquence de changements de page, par le même chemin que les clics : "m1,s2,s0,..."
+        for (auto tok : juce::StringArray::fromTokens (proc.apvts.state.getProperty ("uiSeq", "").toString(), ",", ""))
+        {
+            const int v = tok.substring (1).getIntValue();
+            if (tok.startsWithChar ('m')) mainTabs.onSelect (v); else if (tok.startsWithChar ('s')) subTabs.onSelect (v);
+        }
         for (auto& pv : preview) pv->refresh();
         bigView.refresh();
         updateEnabled();
@@ -371,9 +380,9 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         for (auto* c : gOpt) c->setVisible (mainTab == 2);
         if (! (ed && subTab == 0)) hideAll (gOsc);
         if (! (ed && subTab == 0 && wtEdit >= 0)) hideAll (gOvr);
-        if (! (ed && subTab == 1)) hideAll (gFilt);
+        for (auto* c : gFilt) c->setVisible (ed && subTab == 1);
+        for (auto* c : gFx) c->setVisible (ed && subTab == 3);
         if (! (ed && subTab == 2)) { hideAll (gEnv); hideAll (gLfo); }
-        if (! (ed && subTab == 3)) hideAll (gFx);
         repaint();
     }
 
@@ -400,7 +409,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         lo4->setVisible (base); kbd4->setVisible (base);
         xmod->setVisible (base);
         for (auto* c : std::initializer_list<juce::Component*> { voiceMode, legato, polyphony, unison, volume, glide, tune, detune, spread, drift, velAmp, modMix,
-                                                                 noiseKnob, noiseOn, noiseColor, transpose, bend, autoDamp, oscMod, osc4Ctrl }) c->setVisible (base);
+                                                                 noiseKnob, noiseOn, transpose, bend, autoDamp, oscMod, osc4Ctrl }) c->setVisible (base);
     }
 
     // LEGATO n'a de sens qu'en MONO
@@ -471,23 +480,27 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         volume->place (vx[0], 262, 46);   glide->place (vx[1], 262, 46);    tune->place (vx[2], 262, 46);
         detune->place (vx[0], 358, 46);   spread->place (vx[1], 358, 46);   drift->place (vx[2], 358, 46);
         velAmp->place (vx[0], 454, 46);   modMix->place (vx[1], 454, 46);   noiseKnob->place (vx[2], 454, 46);
-        noiseOn->setBounds (1438, 544, RockerSwitch::kW, RockerSwitch::kH + 18);
-        noiseColor->setBounds (1492, 540, NoiseColorStrip::kBarW, 38);
+        noiseOn->setBounds (1442, 544, RockerSwitch::kW, RockerSwitch::kH + 18);
+        noiseColor->setBounds (40, 300, NoiseColorStrip::kBarW, 38);
         transpose->setBounds (1442, 608, 74, 23);  bend->setBounds (1534, 608, 74, 23);
         autoDamp->setBounds (1632, 612, 130, 15);
         oscMod->setBounds (1442, 670, 110, 15);  osc4Ctrl->setBounds (1580, 670, 130, 15);
 
-        // ---- FILTER (F1 | F2) : coordonnées d'origine, puis décalage vers la page ---------------------
-        filterTabs.setBounds (1041, 108, 352, 26);
-        filter2On->setBounds (1125, 150, RockerSwitch::kW, RockerSwitch::kH + 18);
-        routing->setBounds (1190, 148, 150, 40);
+        // ---- FILTERS (coordonnées absolues de la page) -------------------------------------------------
+        filterGraph.setBounds (24, 138, 1752, 196);
         for (int f = 0; f < 2; ++f)
         {
-            filterType[f]->setBounds (1041, 142, 60, 40);
-            cutoff[f]->place (1100, 255, 64, 110);  emphasis[f]->place (1210, 255, 56, 110);  contour[f]->place (1310, 255, 56, 110);
-            kbd1[f]->setBounds (1041, 336, 80, 14);  kbd2[f]->setBounds (1135, 336, 80, 14);
+            const int x = 12 + f * 652, y = 358;
+            filterOnSw[f]->setBounds (x + 14, y + 38, 52, 18);
+            filterType[f]->setBounds (x + 76, y + 35, 190, 24);
+            const float cx0 = (float) x + 72.0f, cy = (float) y + 116.0f;
+            cutoff[f]->place (cx0, cy, 48);  emphasis[f]->place (cx0 + 125, cy, 48);  drive[f]->place (cx0 + 250, cy, 48);
+            keyTrack[f]->place (cx0 + 375, cy, 48);  contour[f]->place (cx0 + 500, cy, 48);
         }
-        filterMod->setBounds (1260, 336, 120, 14);
+        routing->setBounds (1316 + 16, 358 + 36, 200, 24);
+        filterMod->setBounds (1316 + 250, 358 + 40, 130, 15);
+        balanceKnob->place (1316 + 110, 358 + 116, 48, 130);  fbKnob->place (1316 + 270, 358 + 116, 48, 110);
+        for (int i = 0; i < 5; ++i) fltKnobF[i]->place (430.0f + 120.0f * (float) i, 640, 44);
 
         // ---- ENVELOPES ----------------------------------------------------------------------------
         envTabs.setBounds (259, 510, 516, 26);
@@ -507,19 +520,16 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         slotsView[0]->setBounds (1060, 548, 267, 4 * ModSlotsView::kRowH + 22);
         slotsView[1]->setBounds (1060, 548, 267, 4 * ModSlotsView::kRowH + 22);
 
-        // ---- EFFECTS --------------------------------------------------------------------------------
-        fxTabs.setBounds (1363, 510, 226, 26);
-        distAmt->place (1383, 582, 38, 60);  distTone->place (1443, 582, 38, 60);  distLevel->place (1503, 582, 38, 60);
-        distOn->setBounds (1551, 574, RockerSwitch::kW, RockerSwitch::kH + 18);
-        chorus1->setBounds (1368, 552, 56, 34);  chorus2->setBounds (1436, 552, 56, 34);
-        chRate->place (1405, 630, 38, 70);  chMix->place (1485, 630, 38, 70);
+        // ---- EFFECTS : une boîte par effet ------------------------------------------------------------
+        distAmt->place (72, 206, 50, 80);  distTone->place (162, 206, 50, 80);  distLevel->place (252, 206, 50, 80);
+        distOn->setBounds (330, 176, RockerSwitch::kW, RockerSwitch::kH + 18);
+        chorus1->setBounds (432, 160, 70, 40);  chorus2->setBounds (512, 160, 70, 40);
+        chRate->place (656, 206, 50, 80);  chMix->place (746, 206, 50, 80);
 
         // décalage des anciens panneaux vers la page EDITOR
         auto shift = [] (const Grp& g, float dx, float dy) { for (auto* c : g) c->setTopLeftPosition (c->getX() + juce::roundToInt (dx), c->getY() + juce::roundToInt (dy)); };
-        shift (gFilt, kFiltDx, kFiltDy);
         shift (gEnv, kEnvDx, kEnvDy);
         shift (gLfo, kEnvDx, kEnvDy);
-        shift (gFx, kFxDx, kFxDy);
 
         // ---- OPTIONS ---------------------------------------------------------------------------------
         limiter->setBounds (40, 156, 110, 15);  a440->setBounds (40, 190, 110, 15);
@@ -538,14 +548,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     // Onglets : visibilité des jeux de contrôles
     void updateTabs()
     {
-        filterTabs.setSelected (fTab); envTabs.setSelected (eTab); lfoTabs.setSelected (lTab); fxTabs.setSelected (xTab);
-        for (int f = 0; f < 2; ++f)
-        {
-            const bool v = f == fTab;
-            filterType[f]->setVisible (v); cutoff[f]->setVisible (v); emphasis[f]->setVisible (v); contour[f]->setVisible (v);
-            kbd1[f]->setVisible (v); kbd2[f]->setVisible (v);
-        }
-        filter2On->setVisible (fTab == 1); routing->setVisible (fTab == 1);
+        envTabs.setSelected (eTab); lfoTabs.setSelected (lTab);
         for (int i = 0; i < 5; ++i) { ldKnob[i]->setVisible (eTab == 0); fltKnob[i]->setVisible (eTab == 1); e3Knob[i]->setVisible (eTab == 2); }
         slotsView[2]->setVisible (eTab == 1); slotsView[3]->setVisible (eTab == 2);
         for (int l = 0; l < 2; ++l)
@@ -553,14 +556,24 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
             lfoWave[l]->setVisible (l == lTab); lfoSync[l]->setVisible (l == lTab); lfoRate[l]->setVisible (l == lTab); lfoDelay[l]->setVisible (l == lTab);
             slotsView[l]->setVisible (l == lTab);
         }
-        for (auto* k : { distAmt, distTone, distLevel }) k->setVisible (xTab == 0);
-        distOn->setVisible (xTab == 0);
-        chorus1->setVisible (xTab == 1); chorus2->setVisible (xTab == 1); chRate->setVisible (xTab == 1); chMix->setVisible (xTab == 1);
         const bool ed = mainTab == 1;
-        if (! (ed && subTab == 1)) hideAll (gFilt);
-        if (! (ed && subTab == 2)) { hideAll (gEnv); hideAll (gLfo); }
-        if (! (ed && subTab == 3)) hideAll (gFx);
+        // les barres d'onglets des pages sont réaffichées avec leur page (correctif W2-1.1)
+        envTabs.setVisible (ed && subTab == 2); lfoTabs.setVisible (ed && subTab == 2);
         repaint();
+    }
+
+    FilterGraph::State graphState() const
+    {
+        auto& a = proc.apvts;
+        auto v = [&a] (const char* id) { return a.getRawParameterValue (id)->load(); };
+        FilterGraph::State st;
+        st.on1 = v (ParamID::filter1On) > 0.5f;  st.on2 = v (ParamID::filter2On) > 0.5f;
+        st.serial = v (ParamID::filterSerial) < 0.5f;
+        st.t1 = (plexis::FilterType) (int) v (ParamID::filterType);   st.t2 = (plexis::FilterType) (int) v (ParamID::filter2Type);
+        st.cut1 = v (ParamID::cutoff);  st.cut2 = v (ParamID::cutoff2);
+        st.res1 = v (ParamID::emphasis); st.res2 = v (ParamID::emphasis2);
+        st.balance = v (ParamID::filterBalance);
+        return st;
     }
 
     // Lignes de résumé des emplacements de la matrice qui visent un ensemble de destinations
@@ -622,7 +635,6 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         bigView.refresh(); bigView.tickStatus();
         if (wtEdit >= 0) { const int ti = tableIndexOf (wtEdit); if (ti != lastTableIdx) { lastTableIdx = ti; repaint(); } }
         for (int o = 0; o < 4; ++o) if (wave[o]->getIndex() != lastWave[o]) { lastWave[o] = wave[o]->getIndex(); repaint(); }
-        if (filterType[fTab]->getIndex() != lastFilter) { lastFilter = filterType[fTab]->getIndex(); repaint(); }
         { const size_t h = modSignature(); if (h != lastModSig) { lastModSig = h; repaint(); for (auto& sv : slotsView) if (sv) sv->repaint(); } }
     }
 
@@ -734,13 +746,14 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         }
 
         // colonne VOICE
-        drawPanel (g, { 1422, (float) kPageY, 366, (float) kPageH }, "VOICE");
+        drawPanel (g, { 1422, (float) kPageY, 366, (float) kPageH }, "VOICES");
         ctext (g, "POLYPHONY", 1631, 186, 90, 10.5f, textDim, true, 0.04f);
         ctext (g, "UNISON", 1727, 186, 90, 10.5f, textDim, true, 0.04f);
         g.setColour (panelEdge); g.fillRect (1438.0f, 522.0f, 334.0f, 1.0f); g.fillRect (1438.0f, 594.0f, 334.0f, 1.0f); g.fillRect (1438.0f, 656.0f, 334.0f, 1.0f);
         ctext (g, "TRANSPOSE", 1479, 642, 80, 10.5f, textDim, true, 0.04f);
         ctext (g, "BEND", 1571, 642, 80, 10.5f, textDim, true, 0.04f);
         {
+            text (g, "NOISE ON", 1496, 545, 90, 15, 11.0f, PlexisTheme::text, juce::Justification::centredLeft);
             const R led (1634.0f, 566.0f, 9.0f, 9.0f);
             g.setColour (overloadHold > 0 ? ledOn.withAlpha (0.3f) : juce::Colours::transparentBlack); g.fillEllipse (led.expanded (3.0f));
             g.setColour (overloadHold > 0 ? ledOn : ledOff); g.fillEllipse (led);
@@ -764,19 +777,20 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     // ---- page FILTERS ---------------------------------------------------------------------------------------
     void paintFilter (juce::Graphics& g)
     {
-        g.saveState(); g.addTransform (juce::AffineTransform::translation (kFiltDx, kFiltDy));
-        drawPanel (g, { 1029, 76, 376, 392 }, "FILTER");
-        const char* fn[] = { "LADDER 24", "LADDER 12", "BAND-PASS" };
-        ctext (g, fn[juce::jlimit (0, 2, filterType[fTab]->getIndex())], 1071, 192, 100, 12.0f, PlexisTheme::text);
-        if (fTab == 1) text (g, "ROUTING", 1190, 128, 100, 14, 10.5f, textDim, juce::Justification::centredLeft, true, 0.04f);
-        g.setColour (panelEdge); g.fillRect (1041.0f, 356.0f, 352.0f, 1.0f);
-        text (g, "MODULATION", 1041, 360, 200, 18, 11.5f, accentText, juce::Justification::centredLeft, true, 0.06f);
-        const int lo = fTab == 0 ? plexis::kModDestF1Cut : plexis::kModDestF2Cut;
-        const auto lines = modLines (lo, lo + 1);
-        if (lines.isEmpty()) text (g, "aucune (ENV 2 passe par AMOUNT OF CONTOUR)", 1041, 382, 340, 16, 11.0f, textDim, juce::Justification::centredLeft, false);
-        for (int i = 0; i < juce::jmin (4, lines.size()); ++i)
-            text (g, lines[i], 1041, 382.0f + 16.0f * (float) i, 340, 16, 11.0f, PlexisTheme::text, juce::Justification::centredLeft, false);
-        g.restoreState();
+        drawPanel (g, { 12, 106, 1776, 240 }, "FILTER RESPONSE");
+        const char* names[] = { "FILTER 1", "FILTER 2" };
+        for (int f = 0; f < 2; ++f)
+        {
+            drawPanel (g, { (float) (12 + f * 652), 358, 640, 200 }, names[f]);
+            const int lo = f == 0 ? plexis::kModDestF1Cut : plexis::kModDestF2Cut;
+            const auto lines = modLines (lo, lo + 1);
+            const juce::String ml = lines.isEmpty() ? juce::String ("Mod : aucune") : "Mod : " + lines.joinIntoString ("  |  ");
+            text (g, ml, (float) (24 + f * 652), 534, 610, 16, 11.0f, lines.isEmpty() ? textDim : PlexisTheme::text, juce::Justification::centredLeft, false);
+        }
+        drawPanel (g, { 1316, 358, 472, 200 }, "ROUTING");
+        text (g, "BALANCE : actif en PARALLELE seulement", 1328, 534, 300, 16, 11.0f, textDim, juce::Justification::centredLeft, false);
+        drawPanel (g, { 12, 570, 1776, 126 }, "FILTER ENVELOPE  (ENV 2)");
+        text (g, "ATK  DEC  SUS  REL  VEL   -  meme enveloppe que l'onglet ENV 2 de la page MOD", 1100, 640, 640, 16, 11.0f, textDim, juce::Justification::centredLeft, false);
     }
 
     // ---- page MOD (enveloppes + LFO) -----------------------------------------------------------------------
@@ -795,9 +809,8 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     // ---- page FX ---------------------------------------------------------------------------------------------------
     void paintFx (juce::Graphics& g)
     {
-        g.saveState(); g.addTransform (juce::AffineTransform::translation (kFxDx, kFxDy));
-        drawPanel (g, { 1351, 480, 250, 214 }, "EFFECTS");
-        g.restoreState();
+        drawPanel (g, { 12, (float) kPageY, 392, 214 }, "DISTORTION");
+        drawPanel (g, { 416, (float) kPageY, 440, 214 }, "CHORUS");
     }
 
     // ---- page PRESETS -----------------------------------------------------------------------------------------------
@@ -813,6 +826,8 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     void paintOptions (juce::Graphics& g)
     {
         drawPanel (g, { 12, (float) kPageY, 500, 140 }, "OUTPUT");
+        drawPanel (g, { 12, (float) kPageY + 152, 500, 120 }, "NOISE");
+        text (g, "Type de bruit : blanc <-> rose", 190, 304, 300, 18, 12.0f, textDim, juce::Justification::centredLeft, false);
         text (g, "Limiteur de sortie", 164, 154, 300, 18, 12.0f, textDim, juce::Justification::centredLeft, false);
         text (g, "Tonalite de reference 440 Hz", 164, 188, 300, 18, 12.0f, textDim, juce::Justification::centredLeft, false);
     }
@@ -827,20 +842,21 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     Knob *tune{}, *glide{}, *modMix{}, *volume{}, *xmod{}, *noiseKnob{}, *detune{}, *spread{}, *drift{}, *velAmp{},
          *distAmt{}, *distTone{}, *distLevel{}, *chRate{}, *chMix{};
     Knob *range[4] {}, *freq[4] {}, *fine[4] {}, *pan[4] {}, *shape[4] {}, *level[4] {}, *fltKnob[5] {}, *ldKnob[5] {}, *e3Knob[5] {};
-    Knob *cutoff[2] {}, *emphasis[2] {}, *contour[2] {}, *lfoRate[2] {}, *lfoDelay[2] {};
-    IconSelector *wave[4] {}, *lfoWave[2] {}, *filterType[2] {};
-    RockerSwitch *noiseOn{}, *distOn{}, *glideOn{}, *releaseOn{}, *filter2On{};
+    Knob *cutoff[2] {}, *emphasis[2] {}, *contour[2] {}, *drive[2] {}, *keyTrack[2] {}, *fltKnobF[5] {}, *balanceKnob{}, *fbKnob{}, *lfoRate[2] {}, *lfoDelay[2] {};
+    IconSelector *wave[4] {}, *lfoWave[2] {};
+    RockerSwitch *noiseOn{}, *distOn{}, *glideOn{}, *releaseOn{};
     LedToggle *onSw[4] {}, *rnd[4] {}, *oscMod{}, *osc4Ctrl{}, *sync2{}, *ring2{}, *sync3{}, *ring3{}, *lo4{}, *kbd4{},
-              *filterMod{}, *legato{}, *autoDamp{}, *a440{}, *limiter{}, *kbd1[2] {}, *kbd2[2] {};
-    LcdChoice *lfoSync[2] {}, *transpose{}, *bend{}, *polyphony{}, *unison{};
-    RadioGrid *voiceMode{}, *routing{};
+              *filterMod{}, *legato{}, *autoDamp{}, *a440{}, *limiter{}, *filterOnSw[2] {};
+    LcdChoice *filterType[2] {}, *routing{}, *lfoSync[2] {}, *transpose{}, *bend{}, *polyphony{}, *unison{};
+    RadioGrid* voiceMode{};
+    FilterGraph filterGraph;
     ChorusPad *chorus1{}, *chorus2{};
     NoiseColorStrip* noiseColor{};
     TabBar mainTabs { juce::StringArray { "PRESETS", "EDITOR", "OPTIONS" } }, subTabs { juce::StringArray { "OSC", "FILTERS", "MOD", "FX" } };
-    TabBar filterTabs { juce::StringArray { "FILTER 1", "FILTER 2" } }, envTabs { juce::StringArray { "AMP", "ENV 2", "ENV 3" } },
-           lfoTabs { juce::StringArray { "LFO 1", "LFO 2" } }, fxTabs { juce::StringArray { "DIST", "CHORUS" } };
+    TabBar envTabs { juce::StringArray { "AMP", "ENV 2", "ENV 3" } },
+           lfoTabs { juce::StringArray { "LFO 1", "LFO 2" } };
     std::unique_ptr<ModSlotsView> slotsView[plexis::kNumModSources];
-    int mainTab = 1, subTab = 0, fTab = 0, eTab = 1, lTab = 0, xTab = 0;
+    int mainTab = 1, subTab = 0, eTab = 1, lTab = 0;
     size_t lastModSig = 0;
     Wheel *pitchWheel{}, *modWheel{};
     LevelMeter meterL, meterR;
@@ -862,7 +878,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     juce::ComboBox presetBox;
     ChevronButton prevBtn { true }, nextBtn { false };
     juce::MidiKeyboardComponent keyboard;
-    int lastVoiceCount = 0, lastProgram = -1, overloadHold = 0, lastFilter = -1;
+    int lastVoiceCount = 0, lastProgram = -1, overloadHold = 0;
     bool lastMono = true;
 };
 

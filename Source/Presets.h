@@ -81,9 +81,9 @@ namespace PresetBuild
         Values v {
             { sync2, 0 }, { ring2, 0 }, { sync3, 0 }, { ring3, 0 }, { osc4Lo, 0 }, { osc4Kbd, 1 },
             { oscMod, 0 }, { osc4Ctrl, 0 }, { modMix, 0 }, { xmod, 0 },
-            { noiseOn, 0 }, { noiseLevel, 0 }, { filterMod, 0 }, { kbd1, 0 }, { kbd2, 0 },
+            { noiseOn, 0 }, { noiseLevel, 0 }, { filterMod, 0 }, { keyTrack, 0 }, { filter1On, 1 }, { drive1, 0 }, { drive2, 0 }, { filterBalance, 0 }, { fbLevel, 0 },
             { filterType, 0 }, { cutoff, 6000 }, { emphasis, 0.15f }, { contourAmt, 0.25f },
-            { filter2On, 0 }, { filterSerial, 0 }, { filter2Type, 0 }, { cutoff2, 2000 }, { emphasis2, 0.2f }, { contourAmt2, 0 }, { kbd1b, 0 }, { kbd2b, 0 },
+            { filter2On, 0 }, { filterSerial, 0 }, { filter2Type, 0 }, { cutoff2, 2000 }, { emphasis2, 0.2f }, { contourAmt2, 0 }, { keyTrack2, 0 },
             { fltA, 0.002f }, { fltD, 0.5f }, { fltS, 0.2f }, { fltR, 0.3f }, { fltVel, 0 },
             { ldA, 0.003f }, { ldD, 0.4f }, { ldS, 0.75f }, { ldR, 0.25f }, { ldVel, 0 },
             { e3A, 0.01f }, { e3D, 0.5f }, { e3S, 0.5f }, { e3R, 0.3f }, { e3Vel, 0 },
@@ -177,7 +177,7 @@ inline const std::vector<FactoryPreset>& getFactoryPresets()
                                       { fltD, 0.28f }, { fltS, 0.0f }, { ldA, 0.001f }, { ldD, 0.6f }, { ldS, 0.8f }, { ldR, 0.08f }, { glideOn, 1 }, { glide, 0.03f }, { distOn, 1 }, { distAmt, 0.15f } } }),
 
         make ("Moog Lead", { osc (1, 2, 3, 0.0f, 0.8f), osc (2, 2, 3, 0.0f, 0.8f, 0.08f), osc (3, 3, 2, 0.0f, 0.5f, -0.06f), osc (4, 0, 0, 0, 0, 0, false),
-                             Values { { voiceMode, 0 }, { legato, 1 }, { cutoff, 1800 }, { emphasis, 0.35f }, { contourAmt, 0.4f }, { kbd1, 1 }, { kbd2, 1 },
+                             Values { { voiceMode, 0 }, { legato, 1 }, { cutoff, 1800 }, { emphasis, 0.35f }, { contourAmt, 0.4f }, { keyTrack, 1 },
                                       { fltD, 0.5f }, { fltS, 0.3f }, { ldS, 0.9f }, { glideOn, 1 }, { glide, 0.12f }, { oscMod, 1 }, { lfoWave, 0 }, { lfoRate, 5.5f }, { lfoDelay, 0.4f }, { chorus1, 1 }, { chorusMix, 0.25f } } }),
 
         make ("Fat Unison Lead", { osc (1, 2, 3, 0.0f, 0.55f), osc (2, 2, 3, 0.0f, 0.55f, 0.05f), osc (3, 2, 3, 0.0f, 0.45f, -0.05f), osc (4, 3, 4, 0.0f, 0.0f, 0, false),

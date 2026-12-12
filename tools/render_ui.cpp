@@ -1,4 +1,4 @@
-// Rend l'interface hors écran en PNG (contrôle visuel). Usage : WolfyRenderUi sortie.png [source 0..3] [type 0|1] [table] [position 0..1] [ppg 0|1] [warpMode 0..6] [warpAmt 0..1] [mainTab 0..2] [subTab 0..3] [wtEdit -1..3]
+// Rend l'interface hors écran en PNG (contrôle visuel). Usage : WolfyRenderUi sortie.png [source 0..3] [type 0|1] [table] [position 0..1] [ppg 0|1] [warpMode 0..6] [warpAmt 0..1] [mainTab 0..2] [subTab 0..3] [wtEdit -1..3] [sequence "m1,s2,..."]
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "PluginProcessor.h"
@@ -19,6 +19,7 @@ int main (int argc, char** argv)
     const int mainTab = argc > 9 ? std::atoi (argv[9]) : 1;
     const int subTab = argc > 10 ? std::atoi (argv[10]) : 0;
     const int wtEdit = argc > 11 ? std::atoi (argv[11]) : -1;
+    const juce::String seq = argc > 12 ? argv[12] : "";
     WolfyWaveProcessor proc;
     proc.prepareToPlay (44100.0, 512);
     const char* typeIds[] = { ParamID::src1Type, ParamID::src2Type, ParamID::src3Type, ParamID::src4Type };
@@ -31,6 +32,7 @@ int main (int argc, char** argv)
     proc.apvts.state.setProperty ("uiScale", 1.0, nullptr);
     proc.apvts.state.setProperty ("uiMainTab", mainTab, nullptr); proc.apvts.state.setProperty ("uiSubTab", subTab, nullptr);
     proc.apvts.state.setProperty ("uiWtEdit", wtEdit, nullptr);
+    proc.apvts.state.setProperty ("uiSeq", seq, nullptr);
     std::this_thread::sleep_for (std::chrono::milliseconds (4000));
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
     ed->setSize (1800, 878);

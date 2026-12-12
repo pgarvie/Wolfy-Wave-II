@@ -199,8 +199,14 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     }
     l.add (pct (ParamID::emphasis,   "Emphasis", 0.50f));
     l.add (pct (ParamID::contourAmt, "Amount of Contour", 0.46f));
-    l.add (toggle (ParamID::kbd1, "Keyboard Control 1 (1/3)", true));
-    l.add (toggle (ParamID::kbd2, "Keyboard Control 2 (2/3)", false));
+    l.add (pct (ParamID::keyTrack, "Filter 1 Key Track", 1.0f / 3.0f));
+    l.add (toggle (ParamID::filter1On, "Filter 1 On", true));
+    l.add (pct (ParamID::drive1, "Filter 1 Drive", 0.0f));
+    l.add (pct (ParamID::drive2, "Filter 2 Drive", 0.0f));
+    l.add (pct (ParamID::fbLevel, "Filter Feedback", 0.0f));
+    l.add (std::make_unique<APF> (ParameterID { ParamID::filterBalance, 1 }, "Filter Balance F1/F2", NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f,
+                                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
+                                      { const int p = (int) std::lround (v * 100.0f); return p == 0 ? String ("F1 = F2") : (p < 0 ? "F1 " + String (-p) + " %" : "F2 " + String (p) + " %"); })));
     l.add (toggle (ParamID::filterMod, "Filter Mod", false));
     l.add (seconds (ParamID::fltA, "Filter Attack",  0.0005f, 10.0f, 0.004f));
     l.add (seconds (ParamID::fltD, "Filter Decay",   0.001f,  10.0f, 0.35f));
@@ -227,8 +233,7 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     }
     l.add (pct (ParamID::emphasis2,   "Filter 2 Emphasis", 0.20f));
     l.add (pct (ParamID::contourAmt2, "Filter 2 Amount of Contour", 0.0f));
-    l.add (toggle (ParamID::kbd1b, "Filter 2 Keyboard Control 1 (1/3)", false));
-    l.add (toggle (ParamID::kbd2b, "Filter 2 Keyboard Control 2 (2/3)", false));
+    l.add (pct (ParamID::keyTrack2, "Filter 2 Key Track", 0.0f));
 
     // ---- ENV 3 -------------------------------------------------------------------
     l.add (seconds (ParamID::e3A, "Env 3 Attack",  0.0005f, 10.0f, 0.01f));
@@ -307,9 +312,9 @@ const std::vector<const char*>& allParameterIds()
         sync2, ring2, sync3, ring3, osc4Lo, osc4Kbd,
         xmod, lfo2Wave, lfo2Sync, lfo2Rate, lfo2Delay,
         noiseLevel, noiseOn, noiseColor,
-        filterType, cutoff, emphasis, contourAmt, kbd1, kbd2, filterMod,
+        filterType, cutoff, emphasis, contourAmt, keyTrack, filter1On, drive1, drive2, filterBalance, fbLevel, filterMod,
         fltA, fltD, fltS, fltR, fltVel, ldA, ldD, ldS, ldR, ldVel, releaseOn,
-        filter2On, filterSerial, filter2Type, cutoff2, emphasis2, contourAmt2, kbd1b, kbd2b, e3A, e3D, e3S, e3R, e3Vel,
+        filter2On, filterSerial, filter2Type, cutoff2, emphasis2, contourAmt2, keyTrack2, e3A, e3D, e3S, e3R, e3Vel,
         voiceMode, legato, polyphony, unison, uniDetune, spread, drift, velAmp, autoDamp,
         distOn, distAmt, distTone, distLevel, chorus1, chorus2, chorusRate, chorusMix,
         volume, a440, limiter };
@@ -400,7 +405,9 @@ void fillSynthParams (const ParamPointers& pp, plexis::SynthParams& sp, double b
     sp.cutoff        = f (ParamID::cutoff);
     sp.resonance     = f (ParamID::emphasis);
     sp.contourAmount = f (ParamID::contourAmt);
-    sp.kbd1 = b (ParamID::kbd1); sp.kbd2 = b (ParamID::kbd2); sp.filterMod = b (ParamID::filterMod);
+    sp.keyTrack = f (ParamID::keyTrack); sp.filterMod = b (ParamID::filterMod);
+    sp.filter1On = b (ParamID::filter1On); sp.drive1 = f (ParamID::drive1); sp.drive2 = f (ParamID::drive2);
+    sp.balance = f (ParamID::filterBalance); sp.feedback = f (ParamID::fbLevel);
     sp.filterEnv = { f (ParamID::fltA), f (ParamID::fltD), f (ParamID::fltS), f (ParamID::fltR) };
     sp.loudEnv   = { f (ParamID::ldA),  f (ParamID::ldD),  f (ParamID::ldS),  f (ParamID::ldR) };
     sp.filterVel = f (ParamID::fltVel); sp.loudVel = f (ParamID::ldVel);
@@ -410,7 +417,7 @@ void fillSynthParams (const ParamPointers& pp, plexis::SynthParams& sp, double b
     sp.filter2On = b (ParamID::filter2On); sp.filterSerial = i (ParamID::filterSerial) == 0;
     sp.filter2Type = (FilterType) i (ParamID::filter2Type);
     sp.cutoff2 = f (ParamID::cutoff2); sp.resonance2 = f (ParamID::emphasis2); sp.contourAmount2 = f (ParamID::contourAmt2);
-    sp.kbd1b = b (ParamID::kbd1b); sp.kbd2b = b (ParamID::kbd2b);
+    sp.keyTrack2 = f (ParamID::keyTrack2);
     sp.env3 = { f (ParamID::e3A), f (ParamID::e3D), f (ParamID::e3S), f (ParamID::e3R) };
     sp.env3Vel = f (ParamID::e3Vel);
 

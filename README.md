@@ -1,6 +1,21 @@
-# Wolfy Wave II — PLEXIS Labs (v0.7.0, livraison W2-1 : châssis Workstation, page OSC)
+# Wolfy Wave II — v0.8.0 (livraison W2-2 : page FILTERS + boîtes FX)
+
+**Page FILTERS** : graphe de réponse en fréquence (F1, F2 et résultat selon le routage), FILTER 1 et FILTER 2 côte à côte
+(ON, type LP 24 / LP 12 / Band-pass / **HP 12**, CUTOFF, RESONANCE, **DRIVE**, **KEY TRACK continu 0–100 %**, ENV AMOUNT),
+ROUTING (Serial/Parallel, **BALANCE F1/F2** — actif en parallèle seulement —, **FEEDBACK** du filtre à la Moog Model D, FILTER MOD)
+et FILTER ENVELOPE (ENV 2) en bas.
+**Page FX** : DISTORTION et CHORUS chacun dans sa boîte (plus d'onglets).
+Format d'état **v7** : les anciens kbd1/kbd2 sont convertis en KEY TRACK (testé). Réglages neutres par défaut : le son des presets existants est inchangé (A/B bit-exact vs v0.6.0).
+
+---
+
+# Wolfy Wave II — PLEXIS Labs (v0.7.1, W2-1.1 : correctif ; v0.7.0, W2-1 : châssis Workstation, page OSC)
 
 **Wolfy Wave II** reprend l'armature de Wolfy Wave (révision C v0.5.0, version officielle) à partir de la révision D v0.6.0, avec le châssis Workstation multi-pages de la lignée PLEXIS Labs.
+
+## Correctif W2-1.1 (v0.7.1)
+- Les barres d'onglets des pages FILTERS (F1 | F2), MOD (AMP | ENV 2 | ENV 3, LFO 1 | LFO 2) et FX (DIST | CHORUS) étaient cachées après un changement de page : corrigé (AMP = LOUDNESS CONTOUR, CHORUS et FILTER 2 de nouveau accessibles).
+- Titre de la colonne de droite : **VOICES**. Le type de bruit (blanc ↔ rose) est dans **OPTIONS** ; le niveau et ON restent dans VOICES.
 
 ## Livraison W2-1 (v0.7.0)
 - **Bandeau fixe** : logo, onglets `PRESETS | EDITOR | OPTIONS`, préset (< nom >, INIT), vu-mètres L/R, voyants de voix. **Barre basse fixe** : molettes + clavier do2-do7.

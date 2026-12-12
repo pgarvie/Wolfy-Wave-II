@@ -47,14 +47,16 @@ namespace ParamID
     inline constexpr const char* lfo2Wave = "lfo2Wave", *lfo2Sync = "lfo2Sync", *lfo2Rate = "lfo2Rate", *lfo2Delay = "lfo2Delay";
     // FILTRE 2 + routage (livraison D)
     inline constexpr const char* filter2On = "filter2On", *filterSerial = "filterSerial", *filter2Type = "filter2Type", *cutoff2 = "cutoff2",
-                                 *emphasis2 = "emphasis2", *contourAmt2 = "contourAmt2", *kbd1b = "kbd1b", *kbd2b = "kbd2b";
+                                 *emphasis2 = "emphasis2", *contourAmt2 = "contourAmt2";
+    inline constexpr const char* keyTrack = "keyTrack", *keyTrack2 = "keyTrack2", *filter1On = "filter1On", *drive1 = "drive1", *drive2 = "drive2",
+                                 *filterBalance = "filterBalance", *fbLevel = "fbLevel";
     // ENV 3
     inline constexpr const char* e3A = "e3A", *e3D = "e3D", *e3S = "e3S", *e3R = "e3R", *e3Vel = "e3Vel";
     // MIXER
     inline constexpr const char* noiseLevel = "noiseLevel", *noiseOn = "noiseOn", *noiseColor = "noiseColor";
     // MODIFIERS
     inline constexpr const char* filterType = "filterType", *cutoff = "cutoff", *emphasis = "emphasis", *contourAmt = "contourAmt";
-    inline constexpr const char* kbd1 = "kbd1", *kbd2 = "kbd2", *filterMod = "filterMod";
+    inline constexpr const char* filterMod = "filterMod";
     inline constexpr const char* fltA = "fltA", *fltD = "fltD", *fltS = "fltS", *fltR = "fltR", *fltVel = "fltVel";
     inline constexpr const char* ldA = "ldA", *ldD = "ldD", *ldS = "ldS", *ldR = "ldR", *ldVel = "ldVel";
     inline constexpr const char* releaseOn = "releaseOn";
@@ -72,7 +74,7 @@ namespace ParamChoices
 {
     inline const juce::StringArray ranges     { "LO", "32'", "16'", "8'", "4'", "2'" };
     inline const juce::StringArray waves      { "Triangle", "Tri-Saw", "Saw", "Square", "Wide Pulse", "Narrow Pulse" };
-    inline const juce::StringArray filterType { "Ladder 24", "Ladder 12", "Band-pass" };
+    inline const juce::StringArray filterType { "LP 24 (Ladder)", "LP 12", "Band-pass", "HP 12" };
     inline const juce::StringArray lfoWaves   { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "S&H", "Random" };
     inline const juce::StringArray lfoSync    { "Off", "4/1", "2/1", "1/1", "1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32" };
     inline const juce::StringArray routing    { "SERIAL", "PARALLEL" };

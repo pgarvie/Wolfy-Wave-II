@@ -11,7 +11,7 @@
 
 namespace plexis
 {
-enum class FilterType : int { LP24 = 0, LP12, BP, NumTypes };
+enum class FilterType : int { LP24 = 0, LP12, BP, HP12, NumTypes };
 
 class LadderFilter
 {
@@ -57,8 +57,8 @@ class SvFilter
 public:
     void reset() { ic1 = ic2 = 0.0f; }
 
-    // Retourne LP ou BP selon 'bandpass'
-    inline float process (float x, float cutoffHz, float res, float sampleRate, bool bandpass)
+    // Retourne LP, BP ou HP (mode 0, 1, 2)
+    inline float process (float x, float cutoffHz, float res, float sampleRate, int mode)
     {
         const float fc = clampf (cutoffHz, 10.0f, 0.45f * sampleRate);
         const float g  = std::tan (kPi * fc / sampleRate);
@@ -73,12 +73,22 @@ public:
         ic1 = fastTanh (2.0f * v1 - ic1);               // saturation douce de l'état
         ic2 = 2.0f * v2 - ic2;
 
-        return bandpass ? v1 * kd : v2;
+        if (mode == 1) return v1 * kd;          // passe-bande
+        if (mode == 2) return x - kd * v1 - v2;  // passe-haut
+        return v2;                              // passe-bas
     }
 
 private:
     float ic1 = 0.0f, ic2 = 0.0f;
 };
+
+// DRIVE d'un filtre : gain d'entrée puis saturation douce (d = 0 : transparent, sans calcul)
+inline float filterDrive (float x, float d)
+{
+    if (d <= 0.0005f) return x;
+    const float g = 1.0f + 9.0f * d;
+    return fastTanh (x * g) * (1.0f / std::sqrt (g));
+}
 
 // Filtre complet d'une voix : sélection du type
 class VoiceFilter
@@ -90,8 +100,9 @@ public:
         switch (t)
         {
             case FilterType::LP24: return ladder.process (x, fc, res, sr);
-            case FilterType::LP12: return svf.process (fastTanh (x * 0.8f) * 1.25f, fc, res, sr, false);
-            case FilterType::BP:   return svf.process (fastTanh (x * 0.8f) * 1.25f, fc, res, sr, true);
+            case FilterType::LP12: return svf.process (fastTanh (x * 0.8f) * 1.25f, fc, res, sr, 0);
+            case FilterType::BP:   return svf.process (fastTanh (x * 0.8f) * 1.25f, fc, res, sr, 1);
+            case FilterType::HP12: return svf.process (fastTanh (x * 0.8f) * 1.25f, fc, res, sr, 2);
             default:               return x;
         }
     }

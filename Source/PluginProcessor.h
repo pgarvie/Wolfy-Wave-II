@@ -15,7 +15,7 @@
 //   1 : M1 (hérité de Monty)    2 : M2 (type de source par rangée : srcNType)
 //   3 : livraison A (paramètres wavetable srcNTable / Position / Phase / Smooth / Character ; tables importées « userTableN »)
 //   4 : livraison C (WARP : srcNWarpMode / srcNWarpAmt)
-inline constexpr int kStateVersion = 6;
+inline constexpr int kStateVersion = 7;
 
 class WolfyWaveProcessor : public juce::AudioProcessor, private juce::AudioProcessorValueTreeState::Listener
 {

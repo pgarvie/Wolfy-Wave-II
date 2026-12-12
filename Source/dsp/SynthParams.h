@@ -88,8 +88,12 @@ struct SynthParams
     float      cutoff        = 8000.0f;    // Hz
     float      resonance     = 0.0f;       // 0..1 (EMPHASIS, ≈1 = auto-oscillation)
     float      contourAmount = 0.0f;       // 0..1 -> 0..8 octaves (AMOUNT OF CONTOUR)
-    bool       kbd1          = false;      // suivi de clavier : 1/3
-    bool       kbd2          = false;      //                    + 2/3 (les deux = 100 %)
+    float      keyTrack      = 0.0f;       // KEY TRACK 0..1 : suivi de clavier continu (1 = 1 octave de coupure par octave)
+    bool       filter1On     = true;       // FILTER 1 ON (éteint : le filtre 1 est contourné)
+    float      drive1        = 0.0f;       // DRIVE 0..1 : saturation à l'entrée du filtre 1
+    float      drive2        = 0.0f;       // idem filtre 2
+    float      balance       = 0.0f;       // BALANCE F1/F2 -1..+1 (PARALLÈLE seulement ; 0 = moitié-moitié)
+    float      feedback      = 0.0f;       // FILTER FEEDBACK 0..1 : sortie (après VCA) -> entrée du filtre 1
     bool       filterMod     = false;      // le bus de modulation attaque la coupure du filtre
     // FILTRE 2 (désactivé par défaut) : mêmes réglages que le filtre 1 ci-dessus ;
     // routage SÉRIE (F1 -> F2) ou PARALLÈLE (moyenne de F1 et F2)
@@ -99,8 +103,7 @@ struct SynthParams
     float      cutoff2        = 8000.0f;
     float      resonance2     = 0.0f;
     float      contourAmount2 = 0.0f;      // ENV 2 -> coupure du filtre 2
-    bool       kbd1b          = false;     // suivi de clavier du filtre 2 (1/3, 2/3)
-    bool       kbd2b          = false;
+    float      keyTrack2      = 0.0f;      // KEY TRACK du filtre 2
     AdsrSettings filterEnv, loudEnv;       // ENV 2 (contour de filtre par défaut) / AMP (enveloppe de volume, fixe)
     float filterVel = 0.0f, loudVel = 0.0f;
     AdsrSettings env3;                     // ENV 3 : enveloppe générale (matrice de modulation)

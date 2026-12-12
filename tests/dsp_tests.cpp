@@ -1,6 +1,7 @@
 // Tests du moteur DSP de Wolfy Wave (hérité de Monty v1.0.0) avec données synthétiques (sans JUCE).
 // g++ -O2 -std=c++17 -I../Source tests/dsp_tests.cpp -o dsp_tests && ./dsp_tests
 #include "dsp/SynthEngine.h"
+#include "dsp/FilterResponse.h"
 #include "dsp/wavetable/WavetableLibrary.h"
 #include "dsp/wavetable/WavImport.h"
 #include <cstdio>
@@ -494,7 +495,7 @@ static void testVoiceFilterAndEnvelopes()
         auto selfOsc = [] (int note, bool k1, bool k2)
         {
             SynthParams p = cleanParams(); p.osc[0].on = false; p.noiseOn = true; p.noiseLevel = 0.2f;
-            p.cutoff = 1000.0f; p.resonance = 1.0f; p.kbd1 = k1; p.kbd2 = k2;
+            p.cutoff = 1000.0f; p.resonance = 1.0f; p.keyTrack = (k1 ? 1.0f / 3.0f : 0.0f) + (k2 ? 2.0f / 3.0f : 0.0f);
             auto x = playNote (p, note, 1.0, 0.5);
             return peakFreq (x, 300, 6000);
         };
@@ -1459,16 +1460,16 @@ static void testFuzz()
         }
         for (int o = 0; o < kNumOscillators; ++o) { p.sync[o] = u() > 0.5f; p.ring[o] = u() > 0.5f; }
         p.osc4Lo = u() > 0.8f; p.osc4Kbd = u() > 0.3f; p.lfo2RateHz = 0.05f + u() * 30; p.lfo2Wave = (LfoWave) pick (7); p.lfo2Delay = u(); p.xmod = u();
-        p.filter2On = u() > 0.5f; p.filterSerial = u() > 0.5f; p.filter2Type = (FilterType) pick (3); p.cutoff2 = 20 + u() * u() * 20000; p.resonance2 = u(); p.contourAmount2 = u();
-        p.kbd1b = u() > 0.5f; p.kbd2b = u() > 0.5f; p.env3 = { 0.0005f + u() * u(), 0.001f + u() * 2, u(), 0.001f + u() }; p.env3Vel = u();
+        p.filter2On = u() > 0.5f; p.filterSerial = u() > 0.5f; p.filter2Type = (FilterType) pick (4); p.cutoff2 = 20 + u() * u() * 20000; p.resonance2 = u(); p.contourAmount2 = u();
+        p.keyTrack2 = u(); p.filter1On = u() > 0.2f; p.drive1 = u(); p.drive2 = u(); p.balance = 2.0f * u() - 1.0f; p.feedback = u() * u(); p.env3 = { 0.0005f + u() * u(), 0.001f + u() * 2, u(), 0.001f + u() }; p.env3Vel = u();
         for (int m = 0; m < kNumModSources; ++m) for (int k = 0; k < kModSlotsStored; ++k) p.mod.slot[m][k] = { pick (kNumModDest + 2) - 1, u() * 2 - 1 };
         p.transpose = pick (5) - 2; p.autoDamp = u() > 0.4f; p.legato = u() > 0.5f;
         p.distOn = u() > 0.5f; p.distAmount = u(); p.distTone = u(); p.distLevel = u(); p.chorus1 = u() > 0.5f; p.chorus2 = u() > 0.5f; p.chorusRate = 0.1f + u() * 8; p.chorusMix = u();
         p.masterTune = (u() * 2 - 1) * 100; p.glide = u() > 0.5f ? u() * 3 : 0; p.modMix = u(); p.oscMod = u() > 0.4f; p.osc4Ctrl = u() > 0.5f;
         p.bendRange = (float) pick (25); p.lfoWave = (LfoWave) pick (7); p.lfoRateHz = 0.02f + u() * 40; p.lfoDelay = u() * 2;
         p.noiseLevel = u(); p.noiseColor = u(); p.noiseOn = u() > 0.3f; 
-        p.filterType = (FilterType) pick (3); p.cutoff = 20 + u() * u() * 20000; p.resonance = u(); p.contourAmount = u();
-        p.kbd1 = u() > 0.5f; p.kbd2 = u() > 0.5f; p.filterMod = u() > 0.5f; p.releaseOn = u() > 0.3f;
+        p.filterType = (FilterType) pick (4); p.cutoff = 20 + u() * u() * 20000; p.resonance = u(); p.contourAmount = u();
+        p.keyTrack = u(); p.filterMod = u() > 0.5f; p.releaseOn = u() > 0.3f;
         p.filterEnv = { 0.0005f + u() * u(), 0.001f + u() * 2, u(), 0.001f + u() }; p.loudEnv = { 0.0005f + u() * u(), 0.001f + u() * 2, u(), 0.001f + u() };
         p.filterVel = u(); p.loudVel = u(); p.velAmp = u();
         p.voiceMode = (VoiceMode) pick (2); p.polyphony = 1 + pick (12); p.unisonVoices = 1 + pick (7); p.unisonDetune = u(); p.spread = u(); p.drift = u();
@@ -1562,6 +1563,82 @@ static void testOscControls()
         };
         const double ref = sample (true, 0.0f), off = sample (false, 0.3f), on = sample (true, 0.3f);
         CHECK (std::abs (off - ref) < 0.01 && std::abs (on - ref) > 0.02, "RND PHASE : echantillon %.4f (off, DRIFT 30 %%) / %.4f (on) / %.4f (phase 0 de reference)", off, on, ref);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+//  Wolfy Wave II W2-2 : passe-haut, DRIVE, KEY TRACK continu, BALANCE, FEEDBACK, réponse théorique
+// ---------------------------------------------------------------------------------------------
+static void testFilters2()
+{
+    std::printf ("\n== W2-2 : HP, DRIVE, KEY TRACK, BALANCE, FEEDBACK, reponse theorique ==\n");
+    // 1) la réponse théorique colle à la mesure du vrai filtre (petit signal, sinus)
+    {
+        double worst = 0.0; int n = 0;
+        const FilterType ts[] = { FilterType::LP24, FilterType::LP12, FilterType::BP, FilterType::HP12 };
+        const double fcs[] = { 300.0, 1500.0, 5000.0 }, ress[] = { 0.0, 0.4, 0.7 }, fr[] = { 100.0, 250.0, 700.0, 1500.0, 3000.0, 6000.0, 12000.0 };
+        for (auto t : ts) for (double fc : fcs) for (double rs : ress) for (double f : fr)
+        {
+            VoiceFilter vf; vf.reset();
+            const double amp = 0.01; double acc = 0.0; const int N = 48000;
+            for (int i = 0; i < N; ++i)
+            {
+                const float x = (float) (amp * std::sin (6.283185307179586 * f * i / SR));
+                const float y = vf.process (t, x, (float) fc, (float) rs, (float) SR);
+                if (i > N / 2) acc += (double) y * y;
+            }
+            const double meas = 20.0 * std::log10 (std::sqrt (acc / (N / 2 - 1)) * 1.41421356 / amp + 1e-12);
+            const double theo = 20.0 * std::log10 (std::abs (filterResponse (t, f, fc, rs, SR)) + 1e-12);
+            if (theo > -50.0 && meas > -50.0) { worst = std::max (worst, std::abs (meas - theo)); ++n; }
+        }
+        CHECK (worst < 0.6, "reponse theorique vs mesure (%d points, 4 types) : ecart max %.2f dB", n, worst);
+    }
+    // 2) passe-haut : coupe le grave, laisse l'aigu
+    {
+        SynthParams p = cleanParams(); p.filterType = FilterType::HP12; p.cutoff = 2000.0f; p.resonance = 0.0f; p.keyTrack = 0.0f;
+        auto lo = playNote (p, 36, 1.0), hi = playNote (p, 84, 1.0);
+        CHECK (rms (hi) > 8.0 * rms (lo), "HP 12 : aigu (C6) %.4f >> grave (C2) %.4f", rms (hi), rms (lo));
+    }
+    // 3) DRIVE : change le signal, reste fini ; 0 = transparent
+    {
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.cutoff = 8000.0f; p.keyTrack = 0.0f;
+        SynthParams d = p; d.drive1 = 1.0f;
+        auto a = playNote (p, 45, 1.0), b = playNote (d, 45, 1.0);
+        CHECK (allFinite (b) && std::abs (rms (a) - rms (b)) > 1e-4, "DRIVE 100 %% : change le signal (rms %.4f -> %.4f)", rms (a), rms (b));
+        SynthParams z = p; z.drive1 = 0.0f; z.drive2 = 0.0f;
+        auto c = playNote (z, 45, 1.0);
+        CHECK (std::abs (rms (a) - rms (c)) < 1e-9, "DRIVE 0 : transparent");
+    }
+    // 4) KEY TRACK continu : le rapport aigu/grave augmente avec le suivi de clavier
+    {
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.cutoff = 1000.0f; p.resonance = 0.0f; p.filterType = FilterType::LP12;
+        auto rel = [&] (float kt) { p.keyTrack = kt; auto a = playNote (p, 48, 1.0), b = playNote (p, 72, 1.0); return rms (b) / rms (a); };
+        const double r0 = rel (0.0f), r1 = rel (1.0f);
+        CHECK (r1 > 1.5 * r0, "KEY TRACK 0 -> 100 %% : le rapport aigu/grave augmente (%.2f -> %.2f)", r0, r1);
+    }
+    // 5) BALANCE : parallèle LP + HP, extrêmes = un seul filtre
+    {
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.keyTrack = 0.0f; p.filter2On = true; p.filterSerial = false;
+        p.filterType = FilterType::LP12; p.cutoff = 600.0f; p.filter2Type = FilterType::HP12; p.cutoff2 = 3000.0f; p.resonance = 0.0f; p.resonance2 = 0.0f;
+        p.keyTrack2 = 0.0f;
+        SynthParams a = p, c = p, b = p; a.balance = -1.0f; c.balance = 1.0f; b.balance = 0.0f;
+        SynthParams f1 = p; f1.filter2On = false;
+        SynthParams f2 = p; f2.filterType = p.filter2Type; f2.cutoff = p.cutoff2; f2.filter2On = false;
+        const double ra = rms (playNote (a, 52, 1.0)), rc = rms (playNote (c, 52, 1.0)), rb = rms (playNote (b, 52, 1.0));
+        const double r1 = rms (playNote (f1, 52, 1.0)), r2 = rms (playNote (f2, 52, 1.0));
+        CHECK (std::abs (ra - r1) < 0.02 * r1 && std::abs (rc - r2) < 0.02 * r2, "BALANCE -100 %% = F1 seul (%.4f / %.4f), +100 %% = F2 seul (%.4f / %.4f)", ra, r1, rc, r2);
+        CHECK (rb > 0.0 && rb < std::max (ra, rc) * 1.6, "BALANCE 0 : melange (%.4f)", rb);
+    }
+    // 6) FEEDBACK : fini et borné, modifie le signal ; FILTER 1 OFF contourne F1
+    {
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.cutoff = 900.0f; p.resonance = 0.3f; p.keyTrack = 0.0f;
+        SynthParams f = p; f.feedback = 0.8f;
+        auto a = playNote (p, 45, 1.0), b = playNote (f, 45, 1.0);
+        double mx = 0.0; for (float v : b) mx = std::max (mx, (double) std::abs (v));
+        CHECK (allFinite (b) && mx < 8.0 && std::abs (rms (a) - rms (b)) > 1e-3, "FEEDBACK 80 %% : fini, borne (%.2f), different (rms %.4f -> %.4f)", mx, rms (a), rms (b));
+        SynthParams off = p; off.filter1On = false;
+        auto c = playNote (off, 45, 1.0);
+        CHECK (rms (c) > 1.5 * rms (a), "FILTER 1 OFF : signal non filtre plus riche (rms %.4f vs %.4f)", rms (c), rms (a));
     }
 }
 
@@ -1686,6 +1763,7 @@ int main()
     testWarp();
     testMatrix();
     testOscControls();
+    testFilters2();
     testFuzz(); benchCpu();
     std::printf ("\n%s (%d échec(s))\n", failures ? "ÉCHECS" : "TOUS LES TESTS PASSENT", failures);
     return failures ? 1 : 0;

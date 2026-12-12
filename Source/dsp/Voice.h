@@ -65,7 +65,7 @@ struct VoiceScratch
     double baseIncr[kNumOscillators][kBlock];
     float  vol[kNumOscillators][kBlock];
     float  busShared[kBlock], factorShared[kBlock], modNoise[kBlock], fenv[kBlock], kbdOct[kBlock], kbdOct2[kBlock];
-    float  logCut[kBlock], res[kBlock], logCut2[kBlock], res2[kBlock], noiseGain[kBlock], noiseW1[kBlock], noiseW2[kBlock], mixVel[kBlock], gain[kBlock];
+    float  fb[kBlock], logCut[kBlock], res[kBlock], logCut2[kBlock], res2[kBlock], noiseGain[kBlock], noiseW1[kBlock], noiseW2[kBlock], mixVel[kBlock], gain[kBlock];
     float  modCut[2][kBlock], modRes[2][kBlock];                 // matrice : octaves / unités de résonance, par filtre
     float  pmod[kNumOscillators][kMaxModTargets][kBlock];        // matrice : valeur effective du paramètre modulé
     // passe B
@@ -91,6 +91,7 @@ public:
         loudEnv.setSampleRate (sr);
         env3.setSampleRate (sr);
         smoothCoef = onePoleCoef (0.008f, sr);
+        fbHpCoef = std::exp (-kTwoPi * 10.0f / sr);   // passe-haut 10 Hz sur la rétroaction
         dampStep = 1.0f / (kDampTime * sr);
         for (auto& row : osc) for (auto& o : row) o.prepare (sr);
         reset();
@@ -104,6 +105,7 @@ public:
         for (int u = 0; u < kMaxUnison; ++u)
             for (int o = 0; o < kNumOscillators; ++o) { driftRatio[u][o] = 1.0f; driftCurrent[u][o] = 0.0f; driftTarget[u][o] = 0.0f; }
         pinkL.reset(); pinkR.reset();
+        lastOutL = lastOutR = 0.0f; fbXL = fbYL = fbXR = fbYR = 0.0f; sFb = 0.0f;
         mixPeak = 0.0f;
         primed = false;
         damping = false; pendingCancel = false; dampGain = 1.0f;
@@ -198,8 +200,8 @@ private:
         const float bendSemis     = gm.pitchBend * p.bendRange;
         const float tuneSemis     = p.masterTune * 0.01f;
         const float transSemis    = 12.0f * (float) std::max (-2, std::min (2, p.transpose));
-        const float kbdAmount     = (p.kbd1 ? (1.0f / 3.0f) : 0.0f) + (p.kbd2 ? (2.0f / 3.0f) : 0.0f);
-        const float kbdAmount2    = (p.kbd1b ? (1.0f / 3.0f) : 0.0f) + (p.kbd2b ? (2.0f / 3.0f) : 0.0f);
+        const float kbdAmount     = clampf (p.keyTrack, 0.0f, 1.0f);
+        const float kbdAmount2    = clampf (p.keyTrack2, 0.0f, 1.0f);
         const float contourOct    = 8.0f * p.contourAmount;
         const float contourOct2   = 8.0f * p.contourAmount2;
         const bool  f2On          = p.filter2On;
@@ -290,6 +292,7 @@ private:
         float tgtVol[kNumOscillators];
         for (int o = 0; o < kNumOscillators; ++o) tgtVol[o] = p.osc[o].on ? p.osc[o].level * p.osc[o].level : 0.0f;
         const float tgtNoise = p.noiseOn ? p.noiseLevel * p.noiseLevel : 0.0f;
+        const float tgtFb    = 1.2f * p.feedback * p.feedback;
 
         // type de source de chaque rangée (sans effet si inchangé)
         for (int u = 0; u < U; ++u)
@@ -321,7 +324,8 @@ private:
             sRes    += (tgtRes - sRes) * smoothCoef;
             for (int o = 0; o < kNumOscillators; ++o) { sVol[o] += (tgtVol[o] - sVol[o]) * smoothCoef; s.vol[o][i] = sVol[o]; }
             sNoise  += (tgtNoise - sNoise) * smoothCoef;
-            s.logCut[i] = sLogCut; s.res[i] = sRes; s.noiseGain[i] = sNoise;
+            sFb     += (tgtFb - sFb) * smoothCoef;
+            s.logCut[i] = sLogCut; s.res[i] = sRes; s.noiseGain[i] = sNoise; s.fb[i] = sFb;
             if (f2On)
             {
                 sLogCut2 += (tgtLogCut2 - sLogCut2) * smoothCoef;
@@ -502,6 +506,16 @@ private:
             // vélocité -> niveau du mélangeur (avant le filtre : plus de vélocité = plus de saturation)
             sumL *= s.mixVel[i]; sumR *= s.mixVel[i];
 
+            // FILTER FEEDBACK : sortie (après VCA) -> entrée du filtre 1, passe-haut 10 Hz + saturation douce
+            if (s.fb[i] > 1.0e-5f)
+            {
+                const float hl = lastOutL - fbXL + fbHpCoef * fbYL; fbXL = lastOutL; fbYL = hl;
+                const float hr = lastOutR - fbXR + fbHpCoef * fbYR; fbXR = lastOutR; fbYR = hr;
+                sumL += fastTanh (hl) * s.fb[i];
+                sumR += fastTanh (hr) * s.fb[i];
+            }
+            else { fbXL = fbYL = fbXR = fbYR = 0.0f; }
+
             // voyant OVERLOAD : crête du mélangeur avant le filtre
             mixPeak = std::max (mixPeak, std::max (std::abs (sumL), std::abs (sumR)));
 
@@ -516,8 +530,12 @@ private:
             if (cutModOn[0]) cutOct1 += s.modCut[0][i];
             const float cutHz = std::exp2 (clampf (cutOct1, 3.3f, 14.6f));
             const float res1 = resModOn[0] ? clampf (s.res[i] + s.modRes[0][i], 0.0f, 1.0f) : s.res[i];
-            float yl = filterL.process (p.filterType, sumL, cutHz, res1, sampleRate);
-            float yr = filterR.process (p.filterType, sumR, cutHz, res1, sampleRate);
+            float yl = sumL, yr = sumR;
+            if (p.filter1On)
+            {
+                yl = filterL.process (p.filterType, filterDrive (sumL, p.drive1), cutHz, res1, sampleRate);
+                yr = filterR.process (p.filterType, filterDrive (sumR, p.drive1), cutHz, res1, sampleRate);
+            }
 
             if (f2On)
             {
@@ -527,19 +545,26 @@ private:
                 const float res2v = resModOn[1] ? clampf (s.res2[i] + s.modRes[1][i], 0.0f, 1.0f) : s.res2[i];
                 if (p.filterSerial)
                 {
-                    yl = filter2L.process (p.filter2Type, yl, cutHz2, res2v, sampleRate);
-                    yr = filter2R.process (p.filter2Type, yr, cutHz2, res2v, sampleRate);
+                    yl = filter2L.process (p.filter2Type, filterDrive (yl, p.drive2), cutHz2, res2v, sampleRate);
+                    yr = filter2R.process (p.filter2Type, filterDrive (yr, p.drive2), cutHz2, res2v, sampleRate);
                 }
                 else
                 {
-                    const float zl = filter2L.process (p.filter2Type, sumL, cutHz2, res2v, sampleRate);
-                    const float zr = filter2R.process (p.filter2Type, sumR, cutHz2, res2v, sampleRate);
-                    yl = 0.5f * (yl + zl); yr = 0.5f * (yr + zr);
+                    const float zl = filter2L.process (p.filter2Type, filterDrive (sumL, p.drive2), cutHz2, res2v, sampleRate);
+                    const float zr = filter2R.process (p.filter2Type, filterDrive (sumR, p.drive2), cutHz2, res2v, sampleRate);
+                    if (std::abs (p.balance) < 1.0e-6f) { yl = 0.5f * (yl + zl); yr = 0.5f * (yr + zr); }
+                    else
+                    {
+                        const float t = 0.5f + 0.5f * clampf (p.balance, -1.0f, 1.0f);      // BALANCE F1/F2
+                        yl = (1.0f - t) * yl + t * zl; yr = (1.0f - t) * yr + t * zr;
+                    }
                 }
             }
 
-            outL[i] += yl * s.gain[i];
-            outR[i] += yr * s.gain[i];
+            lastOutL = yl * s.gain[i];
+            lastOutR = yr * s.gain[i];
+            outL[i] += lastOutL;
+            outR[i] += lastOutR;
         }
 
         // note en attente annulée (relâchée avant la fin de l'amortissement) : la voix s'éteint
@@ -599,6 +624,7 @@ private:
         sNoise = p.noiseOn ? p.noiseLevel * p.noiseLevel : 0.0f;
         sLogCut2 = std::log2 (std::max (20.0f, p.cutoff2));
         sRes2 = p.resonance2;
+        sFb = 1.2f * p.feedback * p.feedback;
     }
 
     // Dérive analogique : chaque oscillateur de chaque unisson dérive lentement (± 8 cents × DRIFT)
@@ -638,6 +664,7 @@ private:
     Lfo lfo, lfo2;
     PinkFilter pinkL, pinkR;
     float mixPeak = 0.0f;
+    float lastOutL = 0.0f, lastOutR = 0.0f, fbXL = 0.0f, fbYL = 0.0f, fbXR = 0.0f, fbYR = 0.0f, fbHpCoef = 0.9993f, sFb = 0.0f;
 
     float smoothCoef = 0.01f, sLogCut = 13.0f, sRes = 0.0f, sLogCut2 = 13.0f, sRes2 = 0.0f, sVol[kNumOscillators] {}, sNoise = 0.0f;
     bool primed = false;
