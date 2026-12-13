@@ -39,24 +39,30 @@ inline std::complex<double> filterResponse (FilterType t, double f, double fc, d
     }
 }
 
-// Réponse du couple F1 / F2 selon le routage (série ou parallèle + BALANCE) ; on1/on2 : filtres actifs
-inline double filterChainDb (bool on1, FilterType t1, double fc1, double res1, bool on2, FilterType t2, double fc2, double res2,
-                             bool serial, double balance, double f, double fs)
+// Réseau des 4 filtres (entrée plate : toutes les entrées d'oscillateur à gain 1).
+// h[f] = réponse propre du filtre f ; out[f] = réponse de sa sortie (entrées + série) ; retour = somme des feuilles x LEVEL
+struct FilterNet
 {
-    std::complex<double> h1 (1.0, 0.0), h2 (1.0, 0.0);
-    if (on1) h1 = filterResponse (t1, f, fc1, res1, fs);
-    std::complex<double> h;
-    if (! on2) h = h1;
-    else
+    bool on[kNumFilters] {}, fromPrev[kNumFilters] {}, hasIn[kNumFilters] {};
+    FilterType type[kNumFilters] {};
+    double cut[kNumFilters] {}, res[kNumFilters] {}, level[kNumFilters] {};
+};
+inline std::complex<double> filterNetResponse (const FilterNet& n, double f, double fs, std::complex<double>* own = nullptr)
+{
+    using C = std::complex<double>;
+    C prev (0.0, 0.0), total (0.0, 0.0);
+    for (int k = 0; k < kNumFilters; ++k)
     {
-        h2 = filterResponse (t2, f, fc2, res2, fs);
-        if (serial) h = h1 * h2;
-        else
-        {
-            const double t = 0.5 + 0.5 * std::min (std::max (balance, -1.0), 1.0);
-            h = (1.0 - t) * h1 + t * (on1 ? h2 : h2);
-        }
+        C in (n.hasIn[k] ? 1.0 : 0.0, 0.0);
+        if (k > 0 && n.fromPrev[k]) in += prev;
+        const C hf = filterResponse (n.type[k], f, n.cut[k], n.res[k], fs);
+        const C h = n.on[k] ? hf : C (1.0, 0.0);
+        if (own) own[k] = hf;                       // courbe propre : toujours le filtre réglé, même éteint (le graphe l'atténue)
+        const C out = in * h;
+        prev = out;
+        const bool leaf = (k == kNumFilters - 1) || ! n.fromPrev[k + 1];
+        if (leaf) total += out * n.level[k];
     }
-    return 20.0 * std::log10 (std::max (std::abs (h), 1.0e-6));
+    return total;
 }
 } // namespace plexis

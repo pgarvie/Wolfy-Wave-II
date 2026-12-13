@@ -1,3 +1,26 @@
+# Wolfy Wave II — v0.9.0 (livraison W2-3 : page MOD)
+
+**Page MOD** : 5 enveloppes côte à côte (AMP fixe + ENV 1–4), chacune avec son tracé (simulé avec la vraie enveloppe) et ses boutons
+ATK / DEC / SUS / REL / VEL + **A CURVE / D CURVE / R CURVE** (0 % = courbe RC d'origine ; + = plus vif au départ ; − = plus lent au départ).
+LFO 1 et LFO 2 côte à côte, **8 MACROS**, et la **matrice à plat de 16 emplacements** (chaque emplacement choisit sa source, sa destination, sa quantité).
+Sources : LFO 1/2, ENV 1–4, VELOCITY, AFTERTOUCH, MOD WHEEL, PITCH BEND, KEY, MACRO 1–8. (La source « Step Seq » arrivera avec ARP/SEQ.)
+Destinations : tout ce qui existait + F3/F4 CUTOFF/EMPHASIS.
+Nommage : ENV 1 = ancienne « ENV 2 » (contour de filtre) ; ENV 2 = ancienne « ENV 3 » ; ENV 3 / ENV 4 nouvelles.
+État **v9** : les anciens emplacements actifs sont recopiés dans les 16 emplacements à plat, avec leur source (testé).
+Aftertouch (canal ou polyphonique) pris en charge par le moteur.
+
+---
+
+# Wolfy Wave II — v0.8.1 (livraison W2-2.1)
+
+- **4 filtres** (un par oscillateur) : chacun choisit ses entrées (OSC 1–4, BRUIT, ou « FROM Fn » = série depuis le filtre précédent), a son type (LP24/LP12/BP/HP12), CUTOFF, RESO, DRIVE, KEY TRACK, ENV AMT, **source d'enveloppe** (ENV 1–4) et LEVEL. Un filtre éteint est un fil ; un oscillateur relié à aucun filtre passe à sec. Sortie = somme (× LEVEL) des filtres dont la sortie n'alimente pas le suivant. Remplace SERIAL/PARALLEL + BALANCE (migrés : parallèle -> entrées + LEVEL).
+- **4 enveloppes** ENV 1–4 (+ AMP fixe), sources de la matrice ; destinations F3/F4 CUTOFF/EMPHASIS ajoutées.
+- **Graphe de réponse vivant** : les 4 courbes propres (atténuées si filtre éteint) + courbe résultante, mis à jour en continu.
+- Départ en **Glass Bells** (OSC 1 wavetable) ; Init : OSC 1 et 2 en wavetable.
+- État **v8** (migration testée). Auto-test : tests DSP « 4 filtres », A/B vs v0.6.0 identique à -134 dB.
+
+---
+
 # Wolfy Wave II — v0.8.0 (livraison W2-2 : page FILTERS + boîtes FX)
 
 **Page FILTERS** : graphe de réponse en fréquence (F1, F2 et résultat selon le routage), FILTER 1 et FILTER 2 côte à côte

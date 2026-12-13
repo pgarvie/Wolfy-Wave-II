@@ -105,6 +105,19 @@ static double bandDensity (const Buf& x, double f0, double f1)
 // ---------------------------------------------------------------------------------------------
 
 // Patch "propre" : OSC 1 seul (triangle), filtre grand ouvert, aucun effet.
+// Routage F1/F2 (anciens réglages « série / parallèle + BALANCE » exprimés avec le routage des 4 filtres)
+static void setSerial (SynthParams& p, bool serial)
+{
+    for (int o = 0; o < kNumOscillators; ++o) p.flt[1].inOsc[o] = ! serial;
+    p.flt[1].inNoise = ! serial; p.flt[1].fromPrev = serial; p.flt[2].fromPrev = p.flt[3].fromPrev = serial;
+    if (serial) p.flt[0].level = p.flt[1].level = 1.0f; else p.flt[0].level = p.flt[1].level = 0.5f;
+}
+static void setBalance (SynthParams& p, float bal)
+{
+    const float t = 0.5f + 0.5f * std::min (1.0f, std::max (-1.0f, bal));
+    p.flt[0].level = 1.0f - t; p.flt[1].level = t;
+}
+
 static SynthParams cleanParams()
 {
     SynthParams p;
@@ -113,7 +126,7 @@ static SynthParams cleanParams()
     p.osc[2].setWave (Waveform::Triangle); p.osc[2].level = 1.0f; p.osc[2].on = false;
     p.osc[3].setWave (Waveform::Triangle); p.osc[3].level = 1.0f; p.osc[3].on = false;
     p.noiseOn = false;
-    p.cutoff = 18000.0f; p.resonance = 0.0f; p.contourAmount = 0.0f;
+    p.flt[0].cutoff = 18000.0f; p.flt[0].res = 0.0f; p.flt[0].contour = 0.0f;
     p.loudEnv = { 0.001f, 0.1f, 1.0f, 0.05f };
     p.filterEnv = { 0.001f, 0.1f, 1.0f, 0.05f };
     p.polyphony = 12; p.unisonVoices = 1; p.drift = 0.0f; p.volume = 1.0f; p.limiter = false;
@@ -467,7 +480,7 @@ static void testModBus()
     {   // FILTER MOD : le LFO balaie la coupure -> le niveau varie fortement
         auto swing = [] (float wheel, bool on)
         {
-            SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.cutoff = 400.0f; p.filterMod = on; p.osc4Ctrl = false;
+            SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.flt[0].cutoff = 400.0f; p.filterMod = on; p.osc4Ctrl = false;
             p.lfoWave = LfoWave::Triangle; p.lfoRateHz = 2.0f; p.modMix = 0.0f;
             auto x = playNote (p, 45, 3.0, 0.3, 1.0f, 0.0f, wheel);
             double lo = 1e9, hi = 0; const size_t w = (size_t) (0.05 * SR);
@@ -478,7 +491,7 @@ static void testModBus()
         CHECK (a > 2.0 && b < 1.1 && c < 1.1, "FILTER MOD : variation de niveau x%.2f (molette 1), x%.2f (molette 0), x%.2f (FILTER MOD off)", a, b, c);
     }
     {   // PWM / SHAPE MOD = ENV : le repliement suit le contour de filtre (retombe à 0 avec le sustain)
-        SynthParams p = cleanParams(); p.osc[0].setShape (0.0f); p.mod.slot[kModSrcEnv2][0] = { modDestOsc (0, 2), 1.0f }; p.filterEnv = { 0.001f, 0.2f, 0.0f, 0.1f };
+        SynthParams p = cleanParams(); p.osc[0].setShape (0.0f); p.mod.slot[0] = { kModSrcEnv2, modDestOsc (0, 2), 1.0f }; p.filterEnv = { 0.001f, 0.2f, 0.0f, 0.1f };
         auto x = playNote (p, 69, 1.5, 0.0);
         Buf early (x.begin() + (long) (0.01 * SR), x.begin() + (long) (0.06 * SR)), late (x.end() - (long) (0.5 * SR), x.end());
         CHECK (toneDb (late, 440) - toneDb (early, 440) > 3, "PWM ENV : fondamental %.1f dB au debut, %.1f dB en fin de contour", toneDb (early, 440), toneDb (late, 440));
@@ -495,7 +508,7 @@ static void testVoiceFilterAndEnvelopes()
         auto selfOsc = [] (int note, bool k1, bool k2)
         {
             SynthParams p = cleanParams(); p.osc[0].on = false; p.noiseOn = true; p.noiseLevel = 0.2f;
-            p.cutoff = 1000.0f; p.resonance = 1.0f; p.keyTrack = (k1 ? 1.0f / 3.0f : 0.0f) + (k2 ? 2.0f / 3.0f : 0.0f);
+            p.flt[0].cutoff = 1000.0f; p.flt[0].res = 1.0f; p.flt[0].keyTrack = (k1 ? 1.0f / 3.0f : 0.0f) + (k2 ? 2.0f / 3.0f : 0.0f);
             auto x = playNote (p, note, 1.0, 0.5);
             return peakFreq (x, 300, 6000);
         };
@@ -509,7 +522,7 @@ static void testVoiceFilterAndEnvelopes()
     {   // AMOUNT OF CONTOUR : balayage de la coupure par le contour de filtre
         auto sweep = [] (float amount)
         {
-            SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.cutoff = 50.0f; p.contourAmount = amount;
+            SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.flt[0].cutoff = 50.0f; p.flt[0].contour = amount;
             p.filterEnv = { 0.001f, 0.25f, 0.0f, 0.1f };
             auto x = playNote (p, 48, 1.2, 0.0);
             return rms (x, (size_t) (0.02 * SR), (size_t) (0.07 * SR)) / rms (x, (size_t) (0.9 * SR), (size_t) (1.1 * SR));
@@ -550,8 +563,8 @@ static SynthParams fatPatch()
     p.osc[0].setWave (Waveform::Saw); p.osc[1].setWave (Waveform::NarrowPulse); p.osc[1].range = 2; p.osc[2].setWave (Waveform::Square); p.osc[2].range = 2;
     p.osc[3].setWave (Waveform::Saw); p.osc[3].range = 4;
     p.osc[0].level = p.osc[1].level = p.osc[2].level = p.osc[3].level = 1.0f;
-    p.unisonVoices = 7; p.unisonDetune = 0.5f; p.resonance = 0.9f; p.cutoff = 1200.0f; p.polyphony = 12;
-    p.contourAmount = 0.6f; p.filterEnv.decay = 0.4f; p.filterEnv.sustain = 0.2f; p.noiseLevel = 0.3f; p.noiseOn = true;
+    p.unisonVoices = 7; p.unisonDetune = 0.5f; p.flt[0].res = 0.9f; p.flt[0].cutoff = 1200.0f; p.polyphony = 12;
+    p.flt[0].contour = 0.6f; p.filterEnv.decay = 0.4f; p.filterEnv.sustain = 0.2f; p.noiseLevel = 0.3f; p.noiseOn = true;
     p.volume = 1.0f; p.loudEnv.release = 0.05f; p.drift = 0.5f;
     p.autoDamp = true;
     return p;
@@ -579,13 +592,13 @@ static void testEngine()
 
     // Pire cas : 12 voix × 7 unissons × 4 osc + bruit rose + rétroaction + modulations extrêmes
     {
-        SynthParams p = fatPatch(); p.polyphony = 12; p.noiseColor = 1.0f; p.resonance = 1.0f;
+        SynthParams p = fatPatch(); p.polyphony = 12; p.noiseColor = 1.0f; p.flt[0].res = 1.0f;
         p.distOn = true; p.distAmount = 1.0f; p.chorus1 = p.chorus2 = true; p.chorusMix = 1.0f; p.xmod = 1.0f; p.sync[1] = p.sync[2] = true; p.ring[2] = true;
         p.oscMod = true; p.filterMod = true; p.osc4Ctrl = true; p.modMix = 0.5f; p.lfoWave = LfoWave::SampleHold; p.lfoRateHz = 30.0f;
         for (auto& o : p.osc) o.setShape (1.0f);
-        p.lfo2RateHz = 20.0f; p.filter2On = true; p.cutoff2 = 900.0f; p.resonance2 = 1.0f;
-        for (int o = 0; o < kNumOscillators; ++o) { p.mod.slot[kModSrcLfo2][o] = { modDestOsc (o, 2), 1.0f }; p.mod.slot[kModSrcLfo1][o] = { modDestOsc (o, 0), 1.0f };
-                                                    p.mod.slot[kModSrcEnv3][o] = { o == 0 ? kModDestF1Cut : o == 1 ? kModDestF2Res : modDestOsc (o, 1), -1.0f }; }
+        p.lfo2RateHz = 20.0f; p.flt[1].on = true; p.flt[1].cutoff = 900.0f; p.flt[1].res = 1.0f;
+        for (int o = 0; o < kNumOscillators; ++o) { p.mod.slot[o] = { kModSrcLfo2, modDestOsc (o, 2), 1.0f }; p.mod.slot[o + 4] = { kModSrcLfo1, modDestOsc (o, 0), 1.0f };
+                                                    p.mod.slot[o + 8] = { kModSrcEnv3, o == 0 ? kModDestF1Cut : o == 1 ? kModDestF2Res : modDestOsc (o, 1), -1.0f }; }
         for (int lim = 0; lim < 2; ++lim)
         {
             p.limiter = lim == 0; SynthEngine e; e.prepare (SR); e.setParams (p); e.setModWheel (1.0f);
@@ -770,11 +783,11 @@ static void testMontyPwm()
         {
             SynthParams p = cleanParams(); p.osc[0].on = false; p.osc[o].on = true; p.osc[o].setWave (Waveform::Square); p.osc[o].setShape (0.0f);
             p.osc[o].freq = 0.0f; p.lfo2RateHz = 1.0f; p.lfo2Wave = LfoWave::Triangle;
-            p.mod.slot[src][0] = { modDestOsc (o, 2), amt }; return p;
+            p.mod.slot[0] = { src, modDestOsc (o, 2), amt }; return p;
         };
         const double on   = spreadOf (h2Series (make (kModSrcLfo2, 1.0f), 57, 220.0, 2.0));
         const double none = spreadOf (h2Series (make (kModSrcLfo2, 0.0f), 57, 220.0, 2.0));
-        SynthParams q = make (kModSrcLfo2, 1.0f); q.mod.slot[kModSrcLfo2][0].dest = kModDestOff;
+        SynthParams q = make (kModSrcLfo2, 1.0f); q.mod.slot[0].dest = kModDestOff;
         const double off  = spreadOf (h2Series (q, 57, 220.0, 2.0));
         CHECK (on > 10 && none < 1 && off < 1, "OSC %d SHAPE <- LFO 2 : variation de H2 %.1f dB (matrice) contre %.1f (quantite 0), %.1f (OFF)", o + 1, on, none, off);
     }
@@ -782,7 +795,7 @@ static void testMontyPwm()
         auto cycles = [] (float rate)
         {
             SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Square); p.osc[0].setShape (0.5f); p.lfo2RateHz = rate; p.lfo2Wave = LfoWave::Triangle;
-            p.mod.slot[kModSrcLfo2][0] = { modDestOsc (0, 2), 0.5f };
+            p.mod.slot[0] = { kModSrcLfo2, modDestOsc (0, 2), 0.5f };
             auto v = h2Series (p, 57, 220.0, 6.0, 0.04);
             std::vector<double> sorted = v; std::sort (sorted.begin(), sorted.end()); const double med = sorted[sorted.size() / 2];
             int c = 0; for (size_t i = 1; i < v.size(); ++i) c += ((v[i - 1] < med) != (v[i] < med));
@@ -792,10 +805,10 @@ static void testMontyPwm()
         CHECK (std::abs (a - 1.0) < 0.25 && std::abs (b - 2.5) < 0.4, "LFO 2 RATE : %.2f Hz mesure (reglage 1.0), %.2f Hz (reglage 2.5)", a, b);
     }
     {   // source LFO 1 ; amplitude 100 % sur une scie (SHAPE = 2e dent) : H2 monte
-        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Square); p.osc[0].setShape (0.4f); p.mod.slot[kModSrcLfo1][0] = { modDestOsc (0, 2), 0.4f };
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Square); p.osc[0].setShape (0.4f); p.mod.slot[0] = { kModSrcLfo1, modDestOsc (0, 2), 0.4f };
         p.lfoWave = LfoWave::Triangle; p.lfoRateHz = 2.0f; p.lfoDelay = 0.0f;
         const double sp = spreadOf (h2Series (p, 57, 220.0, 2.0));
-        SynthParams q = cleanParams(); q.osc[0].setWave (Waveform::Saw); q.osc[0].setShape (0.0f); q.lfo2RateHz = 1.0f; q.mod.slot[kModSrcLfo2][0] = { modDestOsc (0, 2), 1.0f };
+        SynthParams q = cleanParams(); q.osc[0].setWave (Waveform::Saw); q.osc[0].setShape (0.0f); q.lfo2RateHz = 1.0f; q.mod.slot[0] = { kModSrcLfo2, modDestOsc (0, 2), 1.0f };
         auto v = h2Series (q, 57, 220.0, 2.0);
         CHECK (sp > 8 && spreadOf (v) > 6, "SHAPE <- LFO 1 : variation %.1f dB ; sur une scie (SHAPE = 2e dent) : variation de H2 %.1f dB", sp, spreadOf (v));
     }
@@ -1460,16 +1473,29 @@ static void testFuzz()
         }
         for (int o = 0; o < kNumOscillators; ++o) { p.sync[o] = u() > 0.5f; p.ring[o] = u() > 0.5f; }
         p.osc4Lo = u() > 0.8f; p.osc4Kbd = u() > 0.3f; p.lfo2RateHz = 0.05f + u() * 30; p.lfo2Wave = (LfoWave) pick (7); p.lfo2Delay = u(); p.xmod = u();
-        p.filter2On = u() > 0.5f; p.filterSerial = u() > 0.5f; p.filter2Type = (FilterType) pick (4); p.cutoff2 = 20 + u() * u() * 20000; p.resonance2 = u(); p.contourAmount2 = u();
-        p.keyTrack2 = u(); p.filter1On = u() > 0.2f; p.drive1 = u(); p.drive2 = u(); p.balance = 2.0f * u() - 1.0f; p.feedback = u() * u(); p.env3 = { 0.0005f + u() * u(), 0.001f + u() * 2, u(), 0.001f + u() }; p.env3Vel = u();
-        for (int m = 0; m < kNumModSources; ++m) for (int k = 0; k < kModSlotsStored; ++k) p.mod.slot[m][k] = { pick (kNumModDest + 2) - 1, u() * 2 - 1 };
+        p.flt[1].on = u() > 0.5f; setSerial (p, u() > 0.5f); p.flt[1].type = (FilterType) pick (4); p.flt[1].cutoff = 20 + u() * u() * 20000; p.flt[1].res = u(); p.flt[1].contour = u();
+        p.flt[1].keyTrack = u(); p.flt[0].on = u() > 0.2f; p.flt[0].drive = u(); p.flt[1].drive = u(); setBalance (p, 2.0f * u() - 1.0f); p.feedback = u() * u(); p.env3 = { 0.0005f + u() * u(), 0.001f + u() * 2, u(), 0.001f + u() }; p.env3Vel = u();
+        for (int k = 0; k < kNumModSlots; ++k) p.mod.slot[k] = { pick (kNumModSources), pick (kNumModDest + 2) - 1, u() * 2 - 1 };
+        for (auto& mc : p.macro) mc = u();
+        for (auto* ev : { &p.loudEnv, &p.filterEnv, &p.env3, &p.envX[0], &p.envX[1] }) { ev->curveA = u() * 2 - 1; ev->curveD = u() * 2 - 1; ev->curveR = u() * 2 - 1; }
+        for (int fi = 2; fi < kNumFilters; ++fi)
+        {
+            auto& q = p.flt[fi]; q.on = u() > 0.4f; q.type = (FilterType) pick (4); q.cutoff = 20 + u() * u() * 20000; q.res = u(); q.contour = u(); q.keyTrack = u();
+            q.drive = u(); q.level = u();
+        }
+        for (int fi = 0; fi < kNumFilters; ++fi)
+        {
+            auto& q = p.flt[fi]; q.envSrc = pick (4); q.level = fi < 2 ? q.level : q.level; q.inNoise = u() > 0.5f; q.fromPrev = fi > 0 && u() > 0.5f;
+            for (int o = 0; o < kNumOscillators; ++o) q.inOsc[o] = u() > 0.5f;
+        }
+        p.envX[0] = { 0.0005f + u() * u(), 0.001f + u() * 2, u(), 0.001f + u() }; p.envX[1] = p.envX[0]; p.envXVel[0] = u(); p.envXVel[1] = u();
         p.transpose = pick (5) - 2; p.autoDamp = u() > 0.4f; p.legato = u() > 0.5f;
         p.distOn = u() > 0.5f; p.distAmount = u(); p.distTone = u(); p.distLevel = u(); p.chorus1 = u() > 0.5f; p.chorus2 = u() > 0.5f; p.chorusRate = 0.1f + u() * 8; p.chorusMix = u();
         p.masterTune = (u() * 2 - 1) * 100; p.glide = u() > 0.5f ? u() * 3 : 0; p.modMix = u(); p.oscMod = u() > 0.4f; p.osc4Ctrl = u() > 0.5f;
         p.bendRange = (float) pick (25); p.lfoWave = (LfoWave) pick (7); p.lfoRateHz = 0.02f + u() * 40; p.lfoDelay = u() * 2;
         p.noiseLevel = u(); p.noiseColor = u(); p.noiseOn = u() > 0.3f; 
-        p.filterType = (FilterType) pick (4); p.cutoff = 20 + u() * u() * 20000; p.resonance = u(); p.contourAmount = u();
-        p.keyTrack = u(); p.filterMod = u() > 0.5f; p.releaseOn = u() > 0.3f;
+        p.flt[0].type = (FilterType) pick (4); p.flt[0].cutoff = 20 + u() * u() * 20000; p.flt[0].res = u(); p.flt[0].contour = u();
+        p.flt[0].keyTrack = u(); p.filterMod = u() > 0.5f; p.releaseOn = u() > 0.3f;
         p.filterEnv = { 0.0005f + u() * u(), 0.001f + u() * 2, u(), 0.001f + u() }; p.loudEnv = { 0.0005f + u() * u(), 0.001f + u() * 2, u(), 0.001f + u() };
         p.filterVel = u(); p.loudVel = u(); p.velAmp = u();
         p.voiceMode = (VoiceMode) pick (2); p.polyphony = 1 + pick (12); p.unisonVoices = 1 + pick (7); p.unisonDetune = u(); p.spread = u(); p.drift = u();
@@ -1481,7 +1507,7 @@ static void testFuzz()
             if (b % 6 == 0) e.noteOn (24 + pick (80), 0.1f + 0.9f * u());
             if (b % 9 == 4) e.noteOff (24 + pick (80));
             if (b % 15 == 7) { e.setModWheel (u()); e.setPitchBend (u() * 2 - 1); }
-            if (b == 30) { p.cutoff = 20 + u() * 20000; p.resonance = u(); e.setParams (p); }
+            if (b == 30) { p.flt[0].cutoff = 20 + u() * 20000; p.flt[0].res = u(); e.setParams (p); }
             e.render (L.data(), R.data(), 256);
             for (int i = 0; i < 256; ++i) { finite &= std::isfinite (L[(size_t) i]) && std::isfinite (R[(size_t) i]); peak = std::max ({ peak, std::abs (L[(size_t) i]), std::abs (R[(size_t) i]) }); }
         }
@@ -1595,35 +1621,35 @@ static void testFilters2()
     }
     // 2) passe-haut : coupe le grave, laisse l'aigu
     {
-        SynthParams p = cleanParams(); p.filterType = FilterType::HP12; p.cutoff = 2000.0f; p.resonance = 0.0f; p.keyTrack = 0.0f;
+        SynthParams p = cleanParams(); p.flt[0].type = FilterType::HP12; p.flt[0].cutoff = 2000.0f; p.flt[0].res = 0.0f; p.flt[0].keyTrack = 0.0f;
         auto lo = playNote (p, 36, 1.0), hi = playNote (p, 84, 1.0);
         CHECK (rms (hi) > 8.0 * rms (lo), "HP 12 : aigu (C6) %.4f >> grave (C2) %.4f", rms (hi), rms (lo));
     }
     // 3) DRIVE : change le signal, reste fini ; 0 = transparent
     {
-        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.cutoff = 8000.0f; p.keyTrack = 0.0f;
-        SynthParams d = p; d.drive1 = 1.0f;
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.flt[0].cutoff = 8000.0f; p.flt[0].keyTrack = 0.0f;
+        SynthParams d = p; d.flt[0].drive = 1.0f;
         auto a = playNote (p, 45, 1.0), b = playNote (d, 45, 1.0);
         CHECK (allFinite (b) && std::abs (rms (a) - rms (b)) > 1e-4, "DRIVE 100 %% : change le signal (rms %.4f -> %.4f)", rms (a), rms (b));
-        SynthParams z = p; z.drive1 = 0.0f; z.drive2 = 0.0f;
+        SynthParams z = p; z.flt[0].drive = 0.0f; z.flt[1].drive = 0.0f;
         auto c = playNote (z, 45, 1.0);
         CHECK (std::abs (rms (a) - rms (c)) < 1e-9, "DRIVE 0 : transparent");
     }
     // 4) KEY TRACK continu : le rapport aigu/grave augmente avec le suivi de clavier
     {
-        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.cutoff = 1000.0f; p.resonance = 0.0f; p.filterType = FilterType::LP12;
-        auto rel = [&] (float kt) { p.keyTrack = kt; auto a = playNote (p, 48, 1.0), b = playNote (p, 72, 1.0); return rms (b) / rms (a); };
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.flt[0].cutoff = 1000.0f; p.flt[0].res = 0.0f; p.flt[0].type = FilterType::LP12;
+        auto rel = [&] (float kt) { p.flt[0].keyTrack = kt; auto a = playNote (p, 48, 1.0), b = playNote (p, 72, 1.0); return rms (b) / rms (a); };
         const double r0 = rel (0.0f), r1 = rel (1.0f);
         CHECK (r1 > 1.5 * r0, "KEY TRACK 0 -> 100 %% : le rapport aigu/grave augmente (%.2f -> %.2f)", r0, r1);
     }
     // 5) BALANCE : parallèle LP + HP, extrêmes = un seul filtre
     {
-        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.keyTrack = 0.0f; p.filter2On = true; p.filterSerial = false;
-        p.filterType = FilterType::LP12; p.cutoff = 600.0f; p.filter2Type = FilterType::HP12; p.cutoff2 = 3000.0f; p.resonance = 0.0f; p.resonance2 = 0.0f;
-        p.keyTrack2 = 0.0f;
-        SynthParams a = p, c = p, b = p; a.balance = -1.0f; c.balance = 1.0f; b.balance = 0.0f;
-        SynthParams f1 = p; f1.filter2On = false;
-        SynthParams f2 = p; f2.filterType = p.filter2Type; f2.cutoff = p.cutoff2; f2.filter2On = false;
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.flt[0].keyTrack = 0.0f; p.flt[1].on = true; setSerial (p, false);
+        p.flt[0].type = FilterType::LP12; p.flt[0].cutoff = 600.0f; p.flt[1].type = FilterType::HP12; p.flt[1].cutoff = 3000.0f; p.flt[0].res = 0.0f; p.flt[1].res = 0.0f;
+        p.flt[1].keyTrack = 0.0f;
+        SynthParams a = p, c = p, b = p; setBalance (a, -1.0f); setBalance (c, 1.0f); setBalance (b, 0.0f);
+        SynthParams f1 = p; f1.flt[1].on = false; f1.flt[0].level = 1.0f; f1.flt[1].level = 0.0f;
+        SynthParams f2 = p; f2.flt[0].type = p.flt[1].type; f2.flt[0].cutoff = p.flt[1].cutoff; f2.flt[1].on = false; f2.flt[0].level = 1.0f; f2.flt[1].level = 0.0f;
         const double ra = rms (playNote (a, 52, 1.0)), rc = rms (playNote (c, 52, 1.0)), rb = rms (playNote (b, 52, 1.0));
         const double r1 = rms (playNote (f1, 52, 1.0)), r2 = rms (playNote (f2, 52, 1.0));
         CHECK (std::abs (ra - r1) < 0.02 * r1 && std::abs (rc - r2) < 0.02 * r2, "BALANCE -100 %% = F1 seul (%.4f / %.4f), +100 %% = F2 seul (%.4f / %.4f)", ra, r1, rc, r2);
@@ -1631,14 +1657,131 @@ static void testFilters2()
     }
     // 6) FEEDBACK : fini et borné, modifie le signal ; FILTER 1 OFF contourne F1
     {
-        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.cutoff = 900.0f; p.resonance = 0.3f; p.keyTrack = 0.0f;
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.flt[0].cutoff = 900.0f; p.flt[0].res = 0.3f; p.flt[0].keyTrack = 0.0f;
         SynthParams f = p; f.feedback = 0.8f;
         auto a = playNote (p, 45, 1.0), b = playNote (f, 45, 1.0);
         double mx = 0.0; for (float v : b) mx = std::max (mx, (double) std::abs (v));
         CHECK (allFinite (b) && mx < 8.0 && std::abs (rms (a) - rms (b)) > 1e-3, "FEEDBACK 80 %% : fini, borne (%.2f), different (rms %.4f -> %.4f)", mx, rms (a), rms (b));
-        SynthParams off = p; off.filter1On = false;
+        SynthParams off = p; off.flt[0].on = false;
         auto c = playNote (off, 45, 1.0);
         CHECK (rms (c) > 1.5 * rms (a), "FILTER 1 OFF : signal non filtre plus riche (rms %.4f vs %.4f)", rms (c), rms (a));
+    }
+}
+
+
+static void testMatrix2()
+{
+    std::puts("\n== W2-3 : matrice a plat, nouvelles sources, macros, courbes d'enveloppe ==");
+    auto base = [] { SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.flt[0].type = FilterType::LP12; p.flt[0].cutoff = 300.0f; p.flt[0].res = 0.0f; p.flt[0].keyTrack = 0.0f; return p; };
+    // MACRO -> F1 CUTOFF : macro 100 % ouvre le filtre, macro 0 % ne change rien
+    {
+        SynthParams p = base(); p.mod.slot[0] = { kModSrcMacro1, kModDestF1Cut, 1.0f };
+        SynthParams lo = p, hi = p; lo.macro[0] = 0.0f; hi.macro[0] = 1.0f;
+        const double r0 = rms (playNote (base(), 52, 0.5)), r1 = rms (playNote (lo, 52, 0.5)), r2 = rms (playNote (hi, 52, 0.5));
+        CHECK (std::abs (r0 - r1) < 1e-6 && r2 > 1.5 * r0, "MACRO 1 -> F1 CUTOFF : 0 %% neutre (%.4f = %.4f), 100 %% ouvre (%.4f)", r0, r1, r2);
+    }
+    // VELOCITY -> F1 CUTOFF : note forte plus brillante que note douce
+    {
+        SynthParams p = base(); p.mod.slot[3] = { kModSrcVelocity, kModDestF1Cut, 1.0f };
+        const double soft = rms (playNote (p, 52, 0.5, 0.25, 0.2f)), hard = rms (playNote (p, 52, 0.5, 0.25, 1.0f));
+        CHECK (hard > 1.2 * soft, "VELOCITY -> F1 CUTOFF (%.4f vs %.4f)", soft, hard);
+    }
+    // KEY -> F1 CUTOFF : note aigue plus ouverte (rapport des niveaux a hauteur egale compare a sans modulation)
+    {
+        SynthParams p = base(); p.mod.slot[1] = { kModSrcKey, kModDestF1Cut, 1.0f };
+        const double lo0 = rms (playNote (base(), 40, 0.5)), lo1 = rms (playNote (p, 40, 0.5)), hi0 = rms (playNote (base(), 76, 0.5)), hi1 = rms (playNote (p, 76, 0.5));
+        CHECK (hi1 / hi0 > 1.5 * (lo1 / lo0), "KEY -> F1 CUTOFF : plus d'ouverture sur la note aigue (%.2f contre %.2f)", hi1 / hi0, lo1 / lo0);
+    }
+    // MOD WHEEL / PITCH BEND / AFTERTOUCH : sources atteignent les voix
+    for (int src : { kModSrcModWheel, kModSrcPitchBend, kModSrcAftertouch })
+    {
+        SynthParams p = base(); p.mod.slot[0] = { src, kModDestF1Cut, 1.0f };
+        auto render = [&] (float v)
+        {
+            SynthEngine q; q.prepare (SR); q.setParams (p);
+            if (src == kModSrcModWheel) q.setModWheel (v); else if (src == kModSrcPitchBend) q.setPitchBend (v); else q.setAftertouch (v);
+            q.noteOn (52, 0.8f);
+            return rms (run (q, 0.6));
+        };
+        const double a = render (0.0f), b = render (1.0f);
+        CHECK (b > 1.3 * a, "source %s agit (%.4f -> %.4f)", modSourceName (src), a, b);
+    }
+    // courbes d'enveloppe : A/D/R CURVE = 0 identique a avant ; non nul change la forme ; sortie finie dans [0,1]
+    {
+        auto run = [] (float cA, float cD, float cR)
+        {
+            Envelope e; e.setSampleRate (48000.0f); AdsrSettings s; s.attack = 0.2f; s.decay = 0.4f; s.sustain = 0.4f; s.release = 0.5f; s.curveA = cA; s.curveD = cD; s.curveR = cR;
+            e.setSettings (s); e.noteOn(); std::vector<float> o; bool ok = true;
+            for (int i = 0; i < 48000; ++i) { const float v = e.process(); ok = ok && std::isfinite (v) && v >= -1e-4f && v <= 1.0001f; o.push_back (v); }
+            e.noteOff(); for (int i = 0; i < 3 * 48000; ++i) { const float v = e.process(); ok = ok && std::isfinite (v) && v >= -1e-4f && v <= 1.0001f; o.push_back (v); }
+            return std::make_pair (o, ok);
+        };
+        auto flat = run (0, 0, 0), a = run (0.8f, 0, 0), d = run (0, 0.8f, 0), r = run (0, 0, -0.8f), rr = run (0.8f, -0.8f, 0.8f);
+        auto diff = [] (const std::vector<float>& x, const std::vector<float>& y) { double s = 0; for (size_t i = 0; i < x.size(); ++i) s += std::abs (x[i] - y[i]); return s; };
+        CHECK (flat.second && a.second && d.second && r.second && rr.second, "courbes : sorties finies dans [0, 1]");
+        CHECK (diff (flat.first, a.first) > 10.0 && diff (flat.first, d.first) > 10.0 && diff (flat.first, r.first) > 10.0, "courbes A / D / R : chacune change la forme (%.0f %.0f %.0f)", diff (flat.first, a.first), diff (flat.first, d.first), diff (flat.first, r.first));
+        // niveau au sommet de l'attaque et fin de relâchement inchangés
+        CHECK (std::abs (rr.first.back()) < 1e-3f && std::abs (r.first.back()) < 1e-3f, "courbes : le relachement finit a zero");
+    }
+}
+
+static void testFilters4()
+{
+    std::puts("\n== W2-2.1 : 4 filtres, entrees par filtre, ENV 3/4 ==");
+    auto lin = [] { SynthParams p = cleanParams(); p.flt[0].keyTrack = 0.0f; p.flt[0].res = 0.0f; p.flt[0].type = FilterType::LP12; p.flt[0].cutoff = 1500.0f;
+                    for (auto& o : p.osc) o.on = false; p.osc[0].on = true; p.osc[1].on = true; p.osc[0].setWave (Waveform::Saw); p.osc[1].setWave (Waveform::Saw);
+                    p.osc[0].level = 0.5f; p.osc[1].level = 0.5f; p.osc[1].range = 4; return p; };
+    // 1) chaque filtre choisit ses oscillateurs : F1 <- OSC 1, F2 <- OSC 2 (parallele) = somme des deux rendus separes
+    {
+        SynthParams p = lin();
+        p.flt[0].inOsc[1] = false; p.flt[0].inNoise = false;
+        p.flt[1].on = true; p.flt[1].type = FilterType::LP12; p.flt[1].cutoff = 4000.0f; p.flt[1].res = 0.0f; p.flt[1].keyTrack = 0.0f;
+        p.flt[1].fromPrev = false; p.flt[1].inOsc[0] = false; p.flt[1].inOsc[1] = true;
+        SynthParams a = p; a.osc[1].on = false;
+        SynthParams b = p; b.osc[0].on = false;
+        auto both = playNote (p, 52, 0.6), sa = playNote (a, 52, 0.6), sb = playNote (b, 52, 0.6);
+        double err = 0.0, ref = 0.0;
+        for (size_t i = 0; i < both.size(); ++i) { const double d = (double) both[i] - ((double) sa[i] + (double) sb[i]); err += d * d; ref += (double) both[i] * both[i]; }
+        CHECK (ref > 0 && std::sqrt (err / ref) < 0.01, "F1<-OSC1 + F2<-OSC2 = somme des rendus separes (erreur relative %.5f)", std::sqrt (err / ref));
+    }
+    // 2) un oscillateur relie a aucun filtre passe a sec
+    {
+        SynthParams p = lin(); for (auto& b : p.flt[0].inOsc) b = false; p.flt[0].inNoise = false; p.flt[0].cutoff = 150.0f;
+        SynthParams off = lin(); off.flt[0].on = false;
+        const double r1 = rms (playNote (p, 52, 0.6)), r2 = rms (playNote (off, 52, 0.6));
+        CHECK (std::abs (r1 - r2) < 0.12 * r2, "OSC 1 non relie : passe a sec malgre F1 ferme (%.4f vs %.4f)", r1, r2);
+    }
+    // 3) quatre filtres en serie : attenuation croissante
+    {
+        SynthParams p = lin(); p.flt[0].cutoff = 1200.0f;
+        double prev = rms (playNote (p, 60, 0.6)); bool ok = true; double last = prev;
+        for (int f = 1; f < kNumFilters; ++f)
+        {
+            p.flt[f].on = true; p.flt[f].type = FilterType::LP12; p.flt[f].cutoff = 1200.0f; p.flt[f].res = 0.0f; p.flt[f].keyTrack = 0.0f;
+            p.flt[f].fromPrev = true; for (auto& b : p.flt[f].inOsc) b = false; p.flt[f].inNoise = false;
+            const double r = rms (playNote (p, 60, 0.6)); ok = ok && r < 0.95 * last; last = r;
+        }
+        CHECK (ok && last < 0.8 * prev, "F1..F4 en serie : le niveau decroit a chaque filtre (%.4f -> %.4f)", prev, last);
+    }
+    // 4) source d'enveloppe par filtre : ENV 3 (sustain nul) vs ENV 1 (sustain 1)
+    {
+        SynthParams p = lin(); p.flt[0].cutoff = 100.0f; p.flt[0].contour = 1.0f;
+        p.filterEnv = { 0.001f, 0.05f, 1.0f, 0.1f }; p.envX[0] = { 0.001f, 0.01f, 0.0f, 0.05f };
+        SynthParams a = p, b = p; a.flt[0].envSrc = 0; b.flt[0].envSrc = 2;
+        const double ra = rms (playNote (a, 52, 1.0)), rb = rms (playNote (b, 52, 1.0));
+        CHECK (ra > 1.5 * rb, "F1 sur ENV 1 (sustain 1) plus brillant que sur ENV 3 (sustain 0) (%.4f vs %.4f)", ra, rb);
+    }
+    // 5) matrice : ENV 3 -> F3 CUTOFF agit seulement si F3 est dans la chaine
+    {
+        SynthParams p = lin(); p.flt[2].on = true; p.flt[2].type = FilterType::LP12; p.flt[2].cutoff = 300.0f; p.flt[2].res = 0.0f; p.flt[2].keyTrack = 0.0f;
+        p.flt[1].fromPrev = true; p.flt[2].fromPrev = true; p.flt[3].fromPrev = true; for (auto& b : p.flt[2].inOsc) b = false;
+        p.envX[0] = { 0.001f, 0.5f, 1.0f, 0.1f };
+        SynthParams m = p; m.mod.slot[0] = { kModSrcEnv4, modDestFiltCut (2), 1.0f };
+        const double r0 = rms (playNote (p, 52, 0.8)), r1 = rms (playNote (m, 52, 0.8));
+        CHECK (r1 > 1.5 * r0, "ENV 3 -> F3 CUTOFF ouvre le filtre 3 (%.4f -> %.4f)", r0, r1);
+        std::vector<float> nm;
+        char nmb[32]; modDestName (modDestFiltCut (3), nullptr, nmb, 32);
+        CHECK (std::string (nmb) == "F4 CUTOFF", "nom de destination F4 CUTOFF (%s)", nmb);
     }
 }
 
@@ -1650,7 +1793,8 @@ static void testMatrix()
     {
         SynthParams p = cleanParams();
         for (int o = 0; o < 4; ++o) { p.osc[o].on = true; p.osc[o].setWave (Waveform::Saw); p.osc[o].level = 0.6f; p.osc[o].setShape (0.3f); p.osc[o].freq = 0.7f * o; }
-        p.cutoff = 1200.0f; p.resonance = 0.4f; p.filter2On = true; p.cutoff2 = 2500.0f; p.resonance2 = 0.4f; p.filterSerial = true;
+        p.flt[0].cutoff = 1200.0f; p.flt[0].res = 0.4f; p.flt[1].on = true; p.flt[1].cutoff = 2500.0f; p.flt[1].res = 0.4f; setSerial (p, true);
+        for (int fi = 2; fi < 4; ++fi) { p.flt[fi].on = true; p.flt[fi].cutoff = 1800.0f; p.flt[fi].res = 0.4f; p.flt[fi].keyTrack = 0.0f; }
         p.lfoRateHz = 6.0f; p.lfoDelay = 0.0f; p.lfoWave = LfoWave::Sine; p.lfo2RateHz = 6.0f; p.lfo2Delay = 0.0f; p.lfo2Wave = LfoWave::Sine;
         return p;
     };
@@ -1662,14 +1806,14 @@ static void testMatrix()
     {
         if (! modDestValid (d, types)) continue;
         ++valid;
-        SynthParams p = base; p.mod.slot[kModSrcLfo1][0] = { d, 0.8f };
+        SynthParams p = base; p.mod.slot[0] = { kModSrcLfo1, d, 0.8f };
         const double diff = rmsDiff (playNote (base, 48, 1.0), playNote (p, 48, 1.0));
         if (diff > 3.0 * floorD + 1.0e-3) ++audible; else { char b[40]; modDestName (d, types, b, 40); silent += std::string (" ") + b + ";"; }
     }
-    CHECK (valid == 5 + 4 * 3 && audible == valid, "matrice : %d destinations valides (VA), %d audibles (plancher %.4f)%s", valid, audible, floorD, silent.c_str());
+    CHECK (valid == 9 + 4 * 3 && audible == valid, "matrice : %d destinations valides (VA), %d audibles (plancher %.4f)%s", valid, audible, floorD, silent.c_str());
 
     {   // validite selon le type : une destination WT sur une source VA est ignoree
-        SynthParams p = base; p.mod.slot[kModSrcLfo1][0] = { modDestOsc (1, 4), 1.0f };   // k = 4 : PHASE (WT uniquement)
+        SynthParams p = base; p.mod.slot[0] = { kModSrcLfo1, modDestOsc (1, 4), 1.0f };   // k = 4 : PHASE (WT uniquement)
         CHECK (! modDestValid (modDestOsc (1, 4), types), "matrice : OSC 2 PHASE invalide sur une source VA");
         const double diff = rmsDiff (playNote (base, 48, 1.0), playNote (p, 48, 1.0));
         CHECK (diff < 3.0 * floorD + 1.0e-3, "matrice : destination invalide sans effet (ecart %.4f, plancher %.4f)", diff, floorD);
@@ -1680,30 +1824,30 @@ static void testMatrix()
     {   // bipolaire : ENV 3 (sustain 1) -> PITCH ; +50 % = +6 demi-tons, -50 % = -6
         SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.env3 = { 0.001f, 0.1f, 1.0f, 0.1f };
         const double f0 = 440.0 * std::pow (2.0, (48 - 69) / 12.0);
-        p.mod.slot[kModSrcEnv3][2] = { kModDestPitch, 0.5f };
+        p.mod.slot[2] = { kModSrcEnv3, kModDestPitch, 0.5f };
         const double up = peakFreq (playNote (p, 48, 0.5), 100, 900);
-        p.mod.slot[kModSrcEnv3][2].amount = -0.5f;
+        p.mod.slot[2].amount = -0.5f;
         const double dn = peakFreq (playNote (p, 48, 0.5), 50, 900);
         CHECK (std::abs (up / f0 - std::sqrt (2.0)) < 0.02 && std::abs (dn / f0 - 1.0 / std::sqrt (2.0)) < 0.02,
                "ENV 3 -> PITCH +/-50 %% : %.1f Hz (x%.3f), %.1f Hz (x%.3f) ; attendu x1.414 et x0.707", up, up / f0, dn, dn / f0);
     }
     {   // les emplacements s'additionnent : +50 % et +50 % = +100 % = +12 st (ENV 3 sustain 1)
         SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.env3 = { 0.001f, 0.1f, 1.0f, 0.1f };
-        p.mod.slot[kModSrcEnv3][0] = { kModDestPitch, 0.5f }; p.mod.slot[kModSrcEnv3][5] = { kModDestPitch, 0.5f };
+        p.mod.slot[0] = { kModSrcEnv3, kModDestPitch, 0.5f }; p.mod.slot[5] = { kModSrcEnv3, kModDestPitch, 0.5f };
         const double f0 = 440.0 * std::pow (2.0, (48 - 69) / 12.0);
         const double r = peakFreq (playNote (p, 48, 0.5), 100, 900) / f0;
         CHECK (std::abs (r - 2.0) < 0.03, "deux emplacements sur PITCH s'additionnent : x%.3f (attendu x2)", r);
     }
     {   // ENV 3 : enveloppe independante (decay court vers 0) -> hauteur retombe
         SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.env3 = { 0.001f, 0.15f, 0.0f, 0.1f };
-        p.mod.slot[kModSrcEnv3][0] = { kModDestPitch, 1.0f };
+        p.mod.slot[0] = { kModSrcEnv3, kModDestPitch, 1.0f };
         auto early = playNote (p, 48, 0.1, 0.01), late = playNote (p, 48, 0.3, 0.9);
         const double fe = peakFreq (early, 100, 1200), fl = peakFreq (late, 50, 600);
         CHECK (fe > 1.15 * fl && std::abs (fl / (440.0 * std::pow (2.0, (48 - 69) / 12.0)) - 1.0) < 0.03, "ENV 3 decay : %.1f Hz au debut, %.1f Hz en fin (note %.1f Hz)", fe, fl, 440.0 * std::pow (2.0, (48 - 69) / 12.0));
     }
     {   // LFO 2 general : DELAY retarde la modulation
         SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.lfo2RateHz = 5.0f; p.lfo2Wave = LfoWave::Sine; p.lfo2Delay = 1.0f;
-        p.mod.slot[kModSrcLfo2][0] = { kModDestPitch, 0.5f };
+        p.mod.slot[0] = { kModSrcLfo2, kModDestPitch, 0.5f };
         auto a = playNote (p, 60, 0.4, 0.05), b = playNote (p, 60, 0.4, 1.6);
         const double f0 = 261.6256;
         auto dev = [&] (const Buf& x) { double m = 0; for (size_t i = 0; i + 2048 <= x.size(); i += 2048) { Buf q (x.begin() + (long) i, x.begin() + (long) i + 2048); m = std::max (m, std::abs (peakFreq (q, 100, 700) / f0 - 1.0)); } return m; };
@@ -1711,44 +1855,44 @@ static void testMatrix()
         CHECK (da < 0.08 && db > 0.1, "LFO 2 DELAY : deviation de hauteur %.3f au debut (retard 1 s), %.3f apres", da, db);
     }
     {   // filtre 2 : serie / parallele
-        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.filterType = FilterType::LP24; p.cutoff = 500.0f; p.resonance = 0.0f;
-        p.filter2Type = FilterType::LP24; p.cutoff2 = 4000.0f; p.resonance2 = 0.0f;
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.flt[0].type = FilterType::LP24; p.flt[0].cutoff = 500.0f; p.flt[0].res = 0.0f;
+        p.flt[1].type = FilterType::LP24; p.flt[1].cutoff = 4000.0f; p.flt[1].res = 0.0f;
         auto hf = [&] (const SynthParams& q) { auto x = playNote (q, 45, 0.6); return toneDb (x, 110.0 * 20) ; };   // 20e harmonique (2200 Hz)
         SynthParams f1 = p;                                 // F2 off
-        SynthParams ser = p; ser.filter2On = true; ser.filterSerial = true;
-        SynthParams par = p; par.filter2On = true; par.filterSerial = false;
-        SynthParams f2only = p; f2only.cutoff = 18000.0f; f2only.filter2On = true; f2only.filterSerial = false; f2only.cutoff2 = 500.0f;
+        SynthParams ser = p; ser.flt[1].on = true; setSerial (ser, true);
+        SynthParams par = p; par.flt[1].on = true; setSerial (par, false);
+        SynthParams f2only = p; f2only.flt[0].cutoff = 18000.0f; f2only.flt[1].on = true; setSerial (f2only, false); f2only.flt[1].cutoff = 500.0f;
         const double h1 = hf (f1), hs = hf (ser), hp = hf (par);
         CHECK (hp > h1 + 5.0, "filtre 2 PARALLEL (LP 500 + LP 4000) : harmonique 20 = %.1f dB contre %.1f (F1 seul)", hp, h1);
         CHECK (hs < h1 + 1.0 && hs > h1 - 12.0, "filtre 2 SERIAL (LP 500 puis LP 4000) : harmonique 20 = %.1f dB contre %.1f (F1 seul) : F2 n'ouvre pas", hs, h1);
-        SynthParams ser2 = p; ser2.filter2On = true; ser2.filterSerial = true; ser2.cutoff2 = 500.0f; ser2.filter2Type = FilterType::LP24;
+        SynthParams ser2 = p; ser2.flt[1].on = true; setSerial (ser2, true); ser2.flt[1].cutoff = 500.0f; ser2.flt[1].type = FilterType::LP24;
         const double h2 = hf (ser2);
         CHECK (h2 < h1 - 20.0, "filtre 2 SERIAL (2 x LP24 a 500 Hz) : %.1f dB, plus raide que 1 filtre (%.1f dB)", h2, h1);
         (void) f2only;
     }
     {   // F2 CUTOFF par la matrice n'agit que si F2 est actif ; F1 CUTOFF agit toujours
-        SynthParams p = base; p.filter2On = false; p.mod.slot[kModSrcLfo1][0] = { kModDestF2Cut, 1.0f };
+        SynthParams p = base; p.flt[1].on = false; p.mod.slot[0] = { kModSrcLfo1, kModDestF2Cut, 1.0f };
         const double f2 = rmsDiff (playNote (base, 48, 0.6), playNote (p, 48, 0.6));
         CHECK (rmsDiff (playNote (base, 48, 0.6), playNote (base, 48, 0.6)) >= 0.0, "ok");
         (void) f2;
     }
     {   // F1 CUTOFF : ENV 2 -> +100 % ouvre le filtre (plus d'aigus qu'avec -100 %)
-        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.cutoff = 700.0f; p.filterEnv = { 0.001f, 0.2f, 1.0f, 0.1f };
-        p.mod.slot[kModSrcEnv2][0] = { kModDestF1Cut, 1.0f };
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.flt[0].cutoff = 700.0f; p.filterEnv = { 0.001f, 0.2f, 1.0f, 0.1f };
+        p.mod.slot[0] = { kModSrcEnv2, kModDestF1Cut, 1.0f };
         const double up = toneDb (playNote (p, 45, 0.5), 110.0 * 12);
-        p.mod.slot[kModSrcEnv2][0].amount = -1.0f;
+        p.mod.slot[0].amount = -1.0f;
         const double dn = toneDb (playNote (p, 45, 0.5), 110.0 * 12);
         CHECK (up > dn + 12.0, "ENV 2 -> F1 CUTOFF : harmonique 12 = %.1f dB (+100 %%) contre %.1f dB (-100 %%)", up, dn);
     }
     {   // OSC LEVEL : -100 % de LFO 1... ENV 3 (1.0) coupe la source ; +100 % la laisse
         SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::Saw); p.osc[0].level = 0.8f; p.env3 = { 0.001f, 0.1f, 1.0f, 0.1f };
-        p.mod.slot[kModSrcEnv3][0] = { modDestOsc (0, 1), -1.0f };
+        p.mod.slot[0] = { kModSrcEnv3, modDestOsc (0, 1), -1.0f };
         double rms = 0; { auto x = playNote (p, 48, 0.5); for (float v : x) rms += (double) v * v; rms = std::sqrt (rms / (double) x.size()); }
         CHECK (rms < 0.01, "ENV 3 -> OSC 1 LEVEL -100 %% : source coupee (rms %.4f)", rms);
     }
     {   // aucun emplacement actif ni filtre 2 : sortie identique, a l'aleatoire pres, a la version sans matrice (quantites 0)
-        SynthParams a = base; a.filter2On = false; SynthParams b = a;
-        for (int m = 0; m < kNumModSources; ++m) for (int k = 0; k < kModSlotsStored; ++k) b.mod.slot[m][k] = { kModDestF1Cut, 0.0f };
+        SynthParams a = base; a.flt[1].on = false; SynthParams b = a;
+        for (int k = 0; k < kNumModSlots; ++k) b.mod.slot[k] = { 0, kModDestF1Cut, 0.0f };
         CHECK (rmsDiff (playNote (a, 48, 0.5), playNote (b, 48, 0.5)) < 3.0 * floorD + 1.0e-4, "matrice : quantites a 0 = neutre");
     }
 }
@@ -1764,6 +1908,8 @@ int main()
     testMatrix();
     testOscControls();
     testFilters2();
+    testFilters4();
+    testMatrix2();
     testFuzz(); benchCpu();
     std::printf ("\n%s (%d échec(s))\n", failures ? "ÉCHECS" : "TOUS LES TESTS PASSENT", failures);
     return failures ? 1 : 0;

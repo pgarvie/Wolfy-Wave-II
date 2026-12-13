@@ -32,6 +32,9 @@ int main (int argc, char** argv)
     proc.apvts.state.setProperty ("uiScale", 1.0, nullptr);
     proc.apvts.state.setProperty ("uiMainTab", mainTab, nullptr); proc.apvts.state.setProperty ("uiSubTab", subTab, nullptr);
     proc.apvts.state.setProperty ("uiWtEdit", wtEdit, nullptr);
+    if (const char* sets = std::getenv ("WOLFY_SET"))          // « id=valeur;id=valeur » appliqué avant l'ouverture de l'éditeur
+        for (auto& kv : juce::StringArray::fromTokens (juce::String (sets), ";", ""))
+            if (kv.contains ("=")) setP (proc, kv.upToFirstOccurrenceOf ("=", false, false).toRawUTF8(), kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
     proc.apvts.state.setProperty ("uiSeq", seq, nullptr);
     std::this_thread::sleep_for (std::chrono::milliseconds (4000));
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());

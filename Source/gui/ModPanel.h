@@ -87,6 +87,7 @@ public:
         m.addItem (1, "OFF", true, dest == 0);
         char buf[48];
         for (int d = 1; d < plexis::kModDestOscBase; ++d) { plexis::modDestName (d, t, buf, 48); glob.addItem (d + 1, buf, true, d == dest); }
+        for (int d = plexis::kModDestFxBase; d < plexis::kNumModDest; ++d) { plexis::modDestName (d, t, buf, 48); glob.addItem (d + 1, buf, true, d == dest); }
         m.addSubMenu ("PITCH / FILTERS", glob);
         for (int o = 0; o < plexis::kNumOscillators; ++o)
         {
@@ -149,66 +150,4 @@ private:
     }
     juce::RangedAudioParameter* param = nullptr; float value = 0.0f;
     std::unique_ptr<juce::ParameterAttachment> attachment;
-};
-
-// ---------------------------------------------------------------------------
-class ModSlotsView : public juce::Component
-{
-public:
-    static constexpr int kRowH = 28;
-    ModSlotsView (juce::AudioProcessorValueTreeState& s, int source, ModDestButton::Types types) : src (source)
-    {
-        for (int k = 0; k < plexis::kModSlotsStored; ++k)
-        {
-            dest[k] = std::make_unique<ModDestButton> (s, modDestId (source, k), types);
-            amt[k]  = std::make_unique<AmountBar> (s, modAmountId (source, k));
-            addAndMakeVisible (*dest[k]); addAndMakeVisible (*amt[k]);
-        }
-        pageBtn.setButtonText ("");
-        addAndMakeVisible (page1); addAndMakeVisible (page2);
-        for (auto* b : { &page1, &page2 }) b->setClickingTogglesState (false);
-        page1.onClick = [this] { setPage (0); };
-        page2.onClick = [this] { setPage (1); };
-        page1.setButtonText ("SLOTS 1-4"); page2.setButtonText ("SLOTS 5-8");
-        setPage (0);
-    }
-    void setPage (int p)
-    {
-        page = p;
-        for (int k = 0; k < plexis::kModSlotsStored; ++k) { const bool v = (k / 4) == page; dest[k]->setVisible (v); amt[k]->setVisible (v); }
-        repaint();
-    }
-    // vrai si l'une des pages contient un emplacement actif (pour l'indication)
-    bool pageUsed (int p) const
-    {
-        for (int k = p * 4; k < p * 4 + 4; ++k) if (dest[k]->getDest() != 0) return true;
-        return false;
-    }
-    void resized() override
-    {
-        const int dw = juce::roundToInt ((float) getWidth() * 0.54f);
-        for (int k = 0; k < plexis::kModSlotsStored; ++k)
-        {
-            const int y = (k % 4) * kRowH;
-            dest[k]->setBounds (0, y, dw, kRowH - 4);
-            amt[k]->setBounds (dw + 6, y, getWidth() - dw - 6, kRowH - 4);
-        }
-        const int by = 4 * kRowH + 2, bw = (getWidth() - 6) / 2;
-        page1.setBounds (0, by, bw, 18); page2.setBounds (bw + 6, by, bw, 18);
-    }
-    void paintOverChildren (juce::Graphics& g) override
-    {
-        using namespace PlexisTheme;
-        for (int p = 0; p < 2; ++p)
-        {
-            auto b = (p == 0 ? page1 : page2).getBounds().toFloat();
-            if (p == page) { g.setColour (accent); g.drawRoundedRectangle (b.reduced (0.5f), 3.0f, 1.4f); }
-            if (pageUsed (p)) { g.setColour (accent); g.fillEllipse (b.getRight() - 9, b.getY() + 6, 5, 5); }
-        }
-    }
-    juce::TextButton page1, page2; juce::TextButton pageBtn;
-    std::unique_ptr<ModDestButton> dest[plexis::kModSlotsStored];
-    std::unique_ptr<AmountBar> amt[plexis::kModSlotsStored];
-private:
-    int src, page = 0;
 };

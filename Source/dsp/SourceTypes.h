@@ -24,11 +24,9 @@ constexpr int kNumSourceParams = 8;     // P1..P8
 
 // ---- Compteurs de l'architecture (placemarks : v1.0 = 2 filtres / 2 LFO / 3 enveloppes ;
 //      les synthés suivants passeront à 4 / 4 / 4). Utilisés par la matrice de modulation (M5). -------------
-constexpr int kNumFilters        = 2;
 constexpr int kNumLfos           = 2;
-constexpr int kNumEnvelopes      = 3;   // AMP (fixe) + ENV 2 + ENV 3
+constexpr int kNumEnvelopes      = 5;   // AMP (fixe) + ENV 1..4
 constexpr int kModSlotsVisible   = 4;   // emplacements de modulation visibles par module
-constexpr int kModSlotsStored    = 8;   // emplacements stockés (défilement)
 
 enum class SourceType : int { Analog = 0, Wavetable, Fm, Sample, Additive, Physical, NumTypes };
 constexpr int kNumSourceTypes = (int) SourceType::NumTypes;

@@ -51,6 +51,13 @@ struct OscSettings
 struct SynthParams
 {
     // ---- OSCILLATOR BANK -----------------------------------------------------
+    SynthParams()
+    {
+        flt[0].on = true; flt[0].inNoise = true;
+        for (int o = 0; o < kNumOscillators; ++o) flt[0].inOsc[o] = true;
+        for (int f = 0; f < kNumFilters; ++f) { flt[f].envSrc = f; if (f > 0) flt[f].fromPrev = true; }
+    }
+
     OscSettings osc[kNumOscillators];
     // SYNC et RING : maître = OSC 1. Seuls les indices 1 (OSC 2) et 2 (OSC 3) sont utilisés.
     bool     sync[kNumOscillators] {};
@@ -83,35 +90,39 @@ struct SynthParams
     bool  noiseOn     = true;
     // (pas de rétroaction dans le mélangeur : retirée pour toute la lignée)
 
-    // ---- MODIFIERS -----------------------------------------------------------
-    FilterType filterType    = FilterType::LP24;
-    float      cutoff        = 8000.0f;    // Hz
-    float      resonance     = 0.0f;       // 0..1 (EMPHASIS, ≈1 = auto-oscillation)
-    float      contourAmount = 0.0f;       // 0..1 -> 0..8 octaves (AMOUNT OF CONTOUR)
-    float      keyTrack      = 0.0f;       // KEY TRACK 0..1 : suivi de clavier continu (1 = 1 octave de coupure par octave)
-    bool       filter1On     = true;       // FILTER 1 ON (éteint : le filtre 1 est contourné)
-    float      drive1        = 0.0f;       // DRIVE 0..1 : saturation à l'entrée du filtre 1
-    float      drive2        = 0.0f;       // idem filtre 2
-    float      balance       = 0.0f;       // BALANCE F1/F2 -1..+1 (PARALLÈLE seulement ; 0 = moitié-moitié)
+    // ---- MODIFIERS : 4 filtres (un par oscillateur) ---------------------------------
+    // Chaque filtre choisit ses entrées : OSC 1..4, BRUIT, et/ou la sortie du filtre précédent (SÉRIE).
+    // Un filtre éteint est un fil (il laisse passer son entrée). Les oscillateurs reliés à aucun filtre passent à sec.
+    // La sortie finale = somme (x LEVEL) des filtres dont la sortie n'alimente pas le suivant.
+    struct FilterSettings
+    {
+        bool       on      = false;
+        FilterType type    = FilterType::LP24;
+        float      cutoff  = 8000.0f;    // Hz
+        float      res     = 0.0f;       // 0..1 (≈1 = auto-oscillation)
+        float      contour = 0.0f;       // 0..1 -> 0..8 octaves, x enveloppe envSrc
+        float      keyTrack = 0.0f;      // 0..1 : suivi de clavier continu
+        float      drive   = 0.0f;       // 0..1 : saturation à l'entrée
+        float      level   = 1.0f;       // 0..1 : niveau de sortie
+        int        envSrc  = 0;          // 0..3 : ENV 1..4
+        bool       inOsc[kNumOscillators] = { false, false, false, false };
+        bool       inNoise = false;
+        bool       fromPrev = false;     // entrée = sortie du filtre précédent
+    };
+    FilterSettings flt[kNumFilters];
     float      feedback      = 0.0f;       // FILTER FEEDBACK 0..1 : sortie (après VCA) -> entrée du filtre 1
-    bool       filterMod     = false;      // le bus de modulation attaque la coupure du filtre
-    // FILTRE 2 (désactivé par défaut) : mêmes réglages que le filtre 1 ci-dessus ;
-    // routage SÉRIE (F1 -> F2) ou PARALLÈLE (moyenne de F1 et F2)
-    bool       filter2On = false;
-    bool       filterSerial = true;
-    FilterType filter2Type    = FilterType::LP24;
-    float      cutoff2        = 8000.0f;
-    float      resonance2     = 0.0f;
-    float      contourAmount2 = 0.0f;      // ENV 2 -> coupure du filtre 2
-    float      keyTrack2      = 0.0f;      // KEY TRACK du filtre 2
-    AdsrSettings filterEnv, loudEnv;       // ENV 2 (contour de filtre par défaut) / AMP (enveloppe de volume, fixe)
+    bool       filterMod     = false;      // le bus de modulation attaque la coupure des filtres
+    AdsrSettings filterEnv, loudEnv;       // ENV 1 (ex-« ENV 2 » : contour de filtre) / AMP (enveloppe de volume, fixe)
     float filterVel = 0.0f, loudVel = 0.0f;
-    AdsrSettings env3;                     // ENV 3 : enveloppe générale (matrice de modulation)
+    AdsrSettings env3;                     // ENV 2 (ex-« ENV 3 ») : matrice de modulation
     float env3Vel = 0.0f;
+    AdsrSettings envX[2];                  // ENV 3, ENV 4
+    float envXVel[2] = { 0.0f, 0.0f };
     bool  releaseOn = true;                // interrupteur RELEASE (éteint : relâchement quasi nul)
 
-    // ---- MATRICE DE MODULATION (LFO 1, LFO 2, ENV 2, ENV 3) ------------------------
+    // ---- MATRICE DE MODULATION (LFO 1, LFO 2, ENV 1..4) ------------------------------
     ModBank mod;
+    float macro[kNumMacros] = {};          // MACRO 1..8 (0..1), sources de la matrice
 
     // ---- VOICES --------------------------------------------------------------
     VoiceMode voiceMode = VoiceMode::Poly;

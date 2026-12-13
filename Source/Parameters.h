@@ -46,10 +46,10 @@ namespace ParamID
     // LFO 2 (livraison D : LFO général, la PWM passe par la matrice)
     inline constexpr const char* lfo2Wave = "lfo2Wave", *lfo2Sync = "lfo2Sync", *lfo2Rate = "lfo2Rate", *lfo2Delay = "lfo2Delay";
     // FILTRE 2 + routage (livraison D)
-    inline constexpr const char* filter2On = "filter2On", *filterSerial = "filterSerial", *filter2Type = "filter2Type", *cutoff2 = "cutoff2",
+    inline constexpr const char* filter2On = "filter2On", *filter2Type = "filter2Type", *cutoff2 = "cutoff2",
                                  *emphasis2 = "emphasis2", *contourAmt2 = "contourAmt2";
     inline constexpr const char* keyTrack = "keyTrack", *keyTrack2 = "keyTrack2", *filter1On = "filter1On", *drive1 = "drive1", *drive2 = "drive2",
-                                 *filterBalance = "filterBalance", *fbLevel = "fbLevel";
+                                 *fbLevel = "fbLevel";
     // ENV 3
     inline constexpr const char* e3A = "e3A", *e3D = "e3D", *e3S = "e3S", *e3R = "e3R", *e3Vel = "e3Vel";
     // MIXER
@@ -103,13 +103,23 @@ namespace ParamChoices
 }
 
 // Identifiants des emplacements de la matrice : « mod<M>d<S> » (destination), « mod<M>a<S> » (quantité)
-const char* modDestId (int src, int slot);
-const char* modAmountId (int src, int slot);
+// Filtres (0..3) : F1/F2 gardent leurs identifiants d'origine, F3/F4 ont les leurs
+enum class FltParam { On, Type, Cutoff, Res, Contour, KeyTrack, Drive, Level, EnvSrc, InOsc1, InOsc2, InOsc3, InOsc4, InNoise, FromPrev, Count };
+const char* fltId (FltParam kind, int filter);
+// ENV 3 / ENV 4 (env = 0, 1) : part = 0 A, 1 D, 2 S, 3 R, 4 VEL
+const char* envXId (int env, int part);
+// Matrice à plat : emplacement 0..15 = source, destination, quantité
+const char* modSrcId (int slot);
+const char* modDestId (int slot);
+const char* modAmountId (int slot);
+const char* macroId (int index);                 // MACRO 1..8 (index 0..7)
+// courbes d'enveloppe : env 0 = AMP, 1..4 = ENV 1..4 ; part 0 = A, 1 = D, 2 = R
+const char* envCurveId (int env, int part);
 
 // Accès rapide (temps réel, sans allocation) aux valeurs brutes
 struct ParamPointers
 {
-    static constexpr int kMax = 320;
+    static constexpr int kMax = 640;
     const char* names[kMax] {};
     std::atomic<float>* p[kMax] {};
     int count = 0;

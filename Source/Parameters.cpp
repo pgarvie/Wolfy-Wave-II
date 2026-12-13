@@ -76,22 +76,54 @@ namespace
 {
     struct ModIds
     {
-        char d[plexis::kNumModSources][plexis::kModSlotsStored][12];
-        char a[plexis::kNumModSources][plexis::kModSlotsStored][12];
+        char sr[plexis::kNumModSlots][8], d[plexis::kNumModSlots][8], a[plexis::kNumModSlots][8];
+        char macro[plexis::kNumMacros][8], curve[5][3][8];
         ModIds()
         {
-            for (int m = 0; m < plexis::kNumModSources; ++m)
-                for (int k = 0; k < plexis::kModSlotsStored; ++k)
-                {
-                    std::snprintf (d[m][k], 12, "mod%dd%d", m + 1, k + 1);
-                    std::snprintf (a[m][k], 12, "mod%da%d", m + 1, k + 1);
-                }
+            for (int k = 0; k < plexis::kNumModSlots; ++k)
+            {
+                std::snprintf (sr[k], 8, "mS%d", k + 1); std::snprintf (d[k], 8, "mD%d", k + 1); std::snprintf (a[k], 8, "mA%d", k + 1);
+            }
+            for (int k = 0; k < plexis::kNumMacros; ++k) std::snprintf (macro[k], 8, "macro%d", k + 1);
+            for (int e = 0; e < 5; ++e) for (int k = 0; k < 3; ++k) std::snprintf (curve[e][k], 8, "cv%d%c", e, "ADR"[k]);
         }
     };
     const ModIds& modIds() { static const ModIds ids; return ids; }
 }
-const char* modDestId (int src, int slot)   { return modIds().d[src][slot]; }
-const char* modAmountId (int src, int slot) { return modIds().a[src][slot]; }
+namespace
+{
+    struct FltIds
+    {
+        char id[(int) FltParam::Count][plexis::kNumFilters][16];
+        FltIds()
+        {
+            const char* base[] = { "filter%dOn", "filter%dType", "cutoff%d", "emphasis%d", "contourAmt%d", "keyTrack%d", "drive%d",
+                                   "fLevel%d", "fEnv%d", "f%dOsc1", "f%dOsc2", "f%dOsc3", "f%dOsc4", "f%dNoise", "f%dPrev" };
+            const char* legacy[2][7] = { { "filter1On", "filterType", "cutoff", "emphasis", "contourAmt", "keyTrack", "drive1" },
+                                         { "filter2On", "filter2Type", "cutoff2", "emphasis2", "contourAmt2", "keyTrack2", "drive2" } };
+            for (int k = 0; k < (int) FltParam::Count; ++k)
+                for (int f = 0; f < plexis::kNumFilters; ++f)
+                {
+                    if (k < 7 && f < 2) std::snprintf (id[k][f], 16, "%s", legacy[f][k]);
+                    else std::snprintf (id[k][f], 16, base[k], f + 1);
+                }
+        }
+    };
+    const FltIds& fltIds() { static const FltIds ids; return ids; }
+    struct EnvXIds
+    {
+        char id[2][5][8];
+        EnvXIds() { const char* p[] = { "A", "D", "S", "R", "Vel" }; for (int e = 0; e < 2; ++e) for (int k = 0; k < 5; ++k) std::snprintf (id[e][k], 8, "x%d%s", e + 3, p[k]); }
+    };
+    const EnvXIds& envXIds() { static const EnvXIds ids; return ids; }
+}
+const char* fltId (FltParam kind, int filter) { return fltIds().id[(int) kind][filter]; }
+const char* envXId (int env, int part) { return envXIds().id[env][part]; }
+const char* modSrcId (int slot)   { return modIds().sr[slot]; }
+const char* modDestId (int slot)  { return modIds().d[slot]; }
+const char* macroId (int i)       { return modIds().macro[i]; }
+const char* envCurveId (int e, int p) { return modIds().curve[e][p]; }
+const char* modAmountId (int slot) { return modIds().a[slot]; }
 
 AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 {
@@ -200,13 +232,7 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     l.add (pct (ParamID::emphasis,   "Emphasis", 0.50f));
     l.add (pct (ParamID::contourAmt, "Amount of Contour", 0.46f));
     l.add (pct (ParamID::keyTrack, "Filter 1 Key Track", 1.0f / 3.0f));
-    l.add (toggle (ParamID::filter1On, "Filter 1 On", true));
-    l.add (pct (ParamID::drive1, "Filter 1 Drive", 0.0f));
-    l.add (pct (ParamID::drive2, "Filter 2 Drive", 0.0f));
     l.add (pct (ParamID::fbLevel, "Filter Feedback", 0.0f));
-    l.add (std::make_unique<APF> (ParameterID { ParamID::filterBalance, 1 }, "Filter Balance F1/F2", NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f,
-                                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
-                                      { const int p = (int) std::lround (v * 100.0f); return p == 0 ? String ("F1 = F2") : (p < 0 ? "F1 " + String (-p) + " %" : "F2 " + String (p) + " %"); })));
     l.add (toggle (ParamID::filterMod, "Filter Mod", false));
     l.add (seconds (ParamID::fltA, "Filter Attack",  0.0005f, 10.0f, 0.004f));
     l.add (seconds (ParamID::fltD, "Filter Decay",   0.001f,  10.0f, 0.35f));
@@ -220,20 +246,32 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     l.add (pct     (ParamID::ldVel, "Loudness Velocity", 0.35f));
     l.add (toggle (ParamID::releaseOn, "Release On", true));
 
-    // ---- FILTRE 2 + ROUTAGE ------------------------------------------------------
-    l.add (toggle (ParamID::filter2On, "Filter 2 On", false));
-    l.add (choice (ParamID::filterSerial, "Filter Routing", C::routing, 0));
-    l.add (choice (ParamID::filter2Type, "Filter 2 Type", C::filterType, 0));
+    // ---- FILTRES 1..4 : ON, type, réglages, entrées, série ----------------------------------------
+    for (int f = 0; f < plexis::kNumFilters; ++f)
     {
-        NormalisableRange<float> r (20.0f, 20000.0f);
-        r.setSkewForCentre (630.0f);
-        l.add (std::make_unique<APF> (ParameterID { ParamID::cutoff2, 1 }, "Filter 2 Cutoff", r, 2000.0f,
-                                      AudioParameterFloatAttributes().withStringFromValueFunction (
-                                          [] (float v, int) { return v < 1000 ? String (roundToInt (v)) + " Hz" : frNum (v / 1000.0f, 2) + " kHz"; })));
+        const String n ("Filter " + String (f + 1) + " ");
+        l.add (toggle (fltId (FltParam::On, f), (n + "On").toRawUTF8(), f == 0));
+        if (f > 0) l.add (choice (fltId (FltParam::Type, f), (n + "Type").toRawUTF8(), C::filterType, 0));
+        else l.add (pct (fltId (FltParam::Drive, 0), "Filter 1 Drive", 0.0f));
+        if (f > 0)
+        {
+            NormalisableRange<float> r (20.0f, 20000.0f);
+            r.setSkewForCentre (630.0f);
+            l.add (std::make_unique<APF> (ParameterID { fltId (FltParam::Cutoff, f), 1 }, (n + "Cutoff").toRawUTF8(), r, 2000.0f,
+                                          AudioParameterFloatAttributes().withStringFromValueFunction (
+                                              [] (float v, int) { return v < 1000 ? String (roundToInt (v)) + " Hz" : frNum (v / 1000.0f, 2) + " kHz"; })));
+            l.add (pct (fltId (FltParam::Res, f), (n + "Emphasis").toRawUTF8(), 0.20f));
+            l.add (pct (fltId (FltParam::Contour, f), (n + "Amount of Contour").toRawUTF8(), 0.0f));
+            l.add (pct (fltId (FltParam::KeyTrack, f), (n + "Key Track").toRawUTF8(), 0.0f));
+            l.add (pct (fltId (FltParam::Drive, f), (n + "Drive").toRawUTF8(), 0.0f));
+        }
+        l.add (pct (fltId (FltParam::Level, f), (n + "Level").toRawUTF8(), 1.0f));
+        l.add (choice (fltId (FltParam::EnvSrc, f), (n + "Env Source").toRawUTF8(), StringArray { "ENV 1", "ENV 2", "ENV 3", "ENV 4" }, f));
+        for (int o = 0; o < plexis::kNumOscillators; ++o)
+            l.add (toggle (fltId ((FltParam) ((int) FltParam::InOsc1 + o), f), (n + "In Osc " + String (o + 1)).toRawUTF8(), f == 0));
+        l.add (toggle (fltId (FltParam::InNoise, f), (n + "In Noise").toRawUTF8(), f == 0));
+        l.add (toggle (fltId (FltParam::FromPrev, f), (n + "From Previous Filter").toRawUTF8(), f > 0));
     }
-    l.add (pct (ParamID::emphasis2,   "Filter 2 Emphasis", 0.20f));
-    l.add (pct (ParamID::contourAmt2, "Filter 2 Amount of Contour", 0.0f));
-    l.add (pct (ParamID::keyTrack2, "Filter 2 Key Track", 0.0f));
 
     // ---- ENV 3 -------------------------------------------------------------------
     l.add (seconds (ParamID::e3A, "Env 3 Attack",  0.0005f, 10.0f, 0.01f));
@@ -241,6 +279,15 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     l.add (pct     (ParamID::e3S, "Env 3 Sustain", 0.5f));
     l.add (seconds (ParamID::e3R, "Env 3 Release", 0.001f,  10.0f, 0.3f));
     l.add (pct     (ParamID::e3Vel, "Env 3 Velocity", 0.0f));
+    for (int e = 0; e < 2; ++e)
+    {
+        const String n ("Env " + String (e + 3) + " ");
+        l.add (seconds (envXId (e, 0), (n + "Attack").toRawUTF8(),  0.0005f, 10.0f, 0.01f));
+        l.add (seconds (envXId (e, 1), (n + "Decay").toRawUTF8(),   0.001f,  10.0f, 0.5f));
+        l.add (pct     (envXId (e, 2), (n + "Sustain").toRawUTF8(), 0.5f));
+        l.add (seconds (envXId (e, 3), (n + "Release").toRawUTF8(), 0.001f,  10.0f, 0.3f));
+        l.add (pct     (envXId (e, 4), (n + "Velocity").toRawUTF8(), 0.0f));
+    }
 
     // ---- MATRICE DE MODULATION : 4 sources × 8 emplacements --------------------
     {
@@ -251,16 +298,25 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
             destNames.add (n + "PITCH"); destNames.add (n + "LEVEL");
             for (int k = 0; k < plexis::kMaxModTargets; ++k) destNames.add (n + "PARAM " + String (k + 1));
         }
-        for (int m = 0; m < plexis::kNumModSources; ++m)
-            for (int k = 0; k < plexis::kModSlotsStored; ++k)
-            {
-                const String tag ("Mod " + String (m + 1) + "." + String (k + 1));
-                l.add (choice (modDestId (m, k), (tag + " Destination").toRawUTF8(), destNames, 0));
-                l.add (std::make_unique<APF> (ParameterID { modAmountId (m, k), 1 }, (tag + " Amount").toRawUTF8(),
-                                              NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f,
-                                              AudioParameterFloatAttributes().withStringFromValueFunction (
-                                                  [] (float v, int) { return (v > 0.004f ? String ("+") : String()) + frNum (v * 100.0f, 0) + " %"; })));
-            }
+        destNames.add ("F3 CUTOFF"); destNames.add ("F3 EMPHASIS"); destNames.add ("F4 CUTOFF"); destNames.add ("F4 EMPHASIS");
+        StringArray srcNames;
+        for (int m = 0; m < plexis::kNumModSources; ++m) srcNames.add (plexis::modSourceName (m));
+        for (int k = 0; k < plexis::kNumModSlots; ++k)
+        {
+            const String tag ("Mod " + String (k + 1));
+            l.add (choice (modSrcId (k), (tag + " Source").toRawUTF8(), srcNames, 0));
+            l.add (choice (modDestId (k), (tag + " Destination").toRawUTF8(), destNames, 0));
+            l.add (std::make_unique<APF> (ParameterID { modAmountId (k), 1 }, (tag + " Amount").toRawUTF8(),
+                                          NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f,
+                                          AudioParameterFloatAttributes().withStringFromValueFunction (
+                                              [] (float v, int) { return (v > 0.004f ? String ("+") : String()) + frNum (v * 100.0f, 0) + " %"; })));
+        }
+        for (int k = 0; k < plexis::kNumMacros; ++k) l.add (pct (macroId (k), ("Macro " + String (k + 1)).toRawUTF8(), 0.0f));
+        for (int e = 0; e < 5; ++e) for (int k = 0; k < 3; ++k)
+            l.add (std::make_unique<APF> (ParameterID { envCurveId (e, k), 1 }, (String (e == 0 ? "Amp" : "Env " + String (e)) + " Curve " + "ADR"[k]).toRawUTF8(),
+                                          NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f,
+                                          AudioParameterFloatAttributes().withStringFromValueFunction (
+                                              [] (float v, int) { return (v > 0.004f ? String ("+") : String()) + frNum (v * 100.0f, 0) + " %"; })));
     }
 
     // ---- VOICES --------------------------------------------------------------
@@ -312,17 +368,25 @@ const std::vector<const char*>& allParameterIds()
         sync2, ring2, sync3, ring3, osc4Lo, osc4Kbd,
         xmod, lfo2Wave, lfo2Sync, lfo2Rate, lfo2Delay,
         noiseLevel, noiseOn, noiseColor,
-        filterType, cutoff, emphasis, contourAmt, keyTrack, filter1On, drive1, drive2, filterBalance, fbLevel, filterMod,
+        fbLevel, filterMod,
         fltA, fltD, fltS, fltR, fltVel, ldA, ldD, ldS, ldR, ldVel, releaseOn,
-        filter2On, filterSerial, filter2Type, cutoff2, emphasis2, contourAmt2, keyTrack2, e3A, e3D, e3S, e3R, e3Vel,
+        e3A, e3D, e3S, e3R, e3Vel,
         voiceMode, legato, polyphony, unison, uniDetune, spread, drift, velAmp, autoDamp,
         distOn, distAmt, distTone, distLevel, chorus1, chorus2, chorusRate, chorusMix,
         volume, a440, limiter };
     static const std::vector<const char*> all = [&]
     {
         auto v = ids;
-        for (int m = 0; m < plexis::kNumModSources; ++m)
-            for (int k = 0; k < plexis::kModSlotsStored; ++k) { v.push_back (modDestId (m, k)); v.push_back (modAmountId (m, k)); }
+        for (int k = 0; k < plexis::kNumModSlots; ++k) { v.push_back (modSrcId (k)); v.push_back (modDestId (k)); v.push_back (modAmountId (k)); }
+        for (int k = 0; k < plexis::kNumMacros; ++k) v.push_back (macroId (k));
+        for (int e = 0; e < 5; ++e) for (int k = 0; k < 3; ++k) v.push_back (envCurveId (e, k));
+        for (int f = 0; f < plexis::kNumFilters; ++f) for (int k = 0; k < (int) FltParam::Count; ++k)
+        {
+            const auto kind = (FltParam) k;
+            if (f < 2 && k < 7 && kind != FltParam::Type && kind != FltParam::On) { v.push_back (fltId (kind, f)); continue; }
+            v.push_back (fltId (kind, f));
+        }
+        for (int e = 0; e < 2; ++e) for (int k = 0; k < 5; ++k) v.push_back (envXId (e, k));
         return v;
     }();
     return all;
@@ -401,33 +465,46 @@ void fillSynthParams (const ParamPointers& pp, plexis::SynthParams& sp, double b
     sp.noiseLevel = f (ParamID::noiseLevel); sp.noiseOn = b (ParamID::noiseOn); sp.noiseColor = f (ParamID::noiseColor);
 
     // MODIFIERS
-    sp.filterType    = (FilterType) i (ParamID::filterType);
-    sp.cutoff        = f (ParamID::cutoff);
-    sp.resonance     = f (ParamID::emphasis);
-    sp.contourAmount = f (ParamID::contourAmt);
-    sp.keyTrack = f (ParamID::keyTrack); sp.filterMod = b (ParamID::filterMod);
-    sp.filter1On = b (ParamID::filter1On); sp.drive1 = f (ParamID::drive1); sp.drive2 = f (ParamID::drive2);
-    sp.balance = f (ParamID::filterBalance); sp.feedback = f (ParamID::fbLevel);
+    sp.filterMod = b (ParamID::filterMod); sp.feedback = f (ParamID::fbLevel);
     sp.filterEnv = { f (ParamID::fltA), f (ParamID::fltD), f (ParamID::fltS), f (ParamID::fltR) };
     sp.loudEnv   = { f (ParamID::ldA),  f (ParamID::ldD),  f (ParamID::ldS),  f (ParamID::ldR) };
     sp.filterVel = f (ParamID::fltVel); sp.loudVel = f (ParamID::ldVel);
     sp.releaseOn = b (ParamID::releaseOn);
 
-    // FILTRE 2, ENV 3
-    sp.filter2On = b (ParamID::filter2On); sp.filterSerial = i (ParamID::filterSerial) == 0;
-    sp.filter2Type = (FilterType) i (ParamID::filter2Type);
-    sp.cutoff2 = f (ParamID::cutoff2); sp.resonance2 = f (ParamID::emphasis2); sp.contourAmount2 = f (ParamID::contourAmt2);
-    sp.keyTrack2 = f (ParamID::keyTrack2);
+    // FILTRES 1..4, ENV 2..4
+    for (int fi = 0; fi < kNumFilters; ++fi)
+    {
+        auto& fs = sp.flt[fi];
+        fs.on = b (fltId (FltParam::On, fi));
+        fs.type = (FilterType) juce::jlimit (0, 3, i (fltId (FltParam::Type, fi)));
+        fs.cutoff = f (fltId (FltParam::Cutoff, fi)); fs.res = f (fltId (FltParam::Res, fi));
+        fs.contour = f (fltId (FltParam::Contour, fi)); fs.keyTrack = f (fltId (FltParam::KeyTrack, fi)); fs.drive = f (fltId (FltParam::Drive, fi));
+        fs.level = f (fltId (FltParam::Level, fi));
+        fs.envSrc = juce::jlimit (0, 3, i (fltId (FltParam::EnvSrc, fi)));
+        for (int o = 0; o < kNumOscillators; ++o) fs.inOsc[o] = b (fltId ((FltParam) ((int) FltParam::InOsc1 + o), fi));
+        fs.inNoise = b (fltId (FltParam::InNoise, fi));
+        fs.fromPrev = fi > 0 && b (fltId (FltParam::FromPrev, fi));
+    }
     sp.env3 = { f (ParamID::e3A), f (ParamID::e3D), f (ParamID::e3S), f (ParamID::e3R) };
     sp.env3Vel = f (ParamID::e3Vel);
+    for (int e = 0; e < 2; ++e)
+    {
+        sp.envX[e] = { f (envXId (e, 0)), f (envXId (e, 1)), f (envXId (e, 2)), f (envXId (e, 3)) };
+        sp.envXVel[e] = f (envXId (e, 4));
+    }
 
     // MATRICE
-    for (int m = 0; m < kNumModSources; ++m)
-        for (int k = 0; k < kModSlotsStored; ++k)
-        {
-            sp.mod.slot[m][k].dest   = juce::jlimit (0, kNumModDest - 1, i (modDestId (m, k)));
-            sp.mod.slot[m][k].amount = juce::jlimit (-1.0f, 1.0f, f (modAmountId (m, k)));
-        }
+    for (int k = 0; k < kNumModSlots; ++k)
+    {
+        sp.mod.slot[k].src    = juce::jlimit (0, kNumModSources - 1, i (modSrcId (k)));
+        sp.mod.slot[k].dest   = juce::jlimit (0, kNumModDest - 1, i (modDestId (k)));
+        sp.mod.slot[k].amount = juce::jlimit (-1.0f, 1.0f, f (modAmountId (k)));
+    }
+    for (int k = 0; k < kNumMacros; ++k) sp.macro[k] = f (macroId (k));
+    {
+        AdsrSettings* envs[5] = { &sp.loudEnv, &sp.filterEnv, &sp.env3, &sp.envX[0], &sp.envX[1] };
+        for (int e = 0; e < 5; ++e) { envs[e]->curveA = f (envCurveId (e, 0)); envs[e]->curveD = f (envCurveId (e, 1)); envs[e]->curveR = f (envCurveId (e, 2)); }
+    }
 
     // VOICES
     sp.voiceMode    = (VoiceMode) i (ParamID::voiceMode);

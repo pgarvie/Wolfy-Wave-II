@@ -14,6 +14,12 @@ WolfyWaveProcessor::WolfyWaveProcessor()
     for (int o = 0; o < plexis::kNumOscillators; ++o) apvts.addParameterListener (ParamID::srcTable[o], this);
     requestTablesFromParameters();
     loader.startThread();
+
+    // programme de départ : Glass Bells (wavetable en vedette) plutôt que les valeurs de Mono Brass (VA)
+    {
+        const auto& presets = getFactoryPresets();
+        for (size_t i = 0; i < presets.size(); ++i) if (std::string (presets[i].name) == "Glass Bells") { setCurrentProgram ((int) i); break; }
+    }
 }
 
 WolfyWaveProcessor::~WolfyWaveProcessor()
@@ -113,6 +119,8 @@ void WolfyWaveProcessor::handleMidi (const juce::MidiMessage& m)
         const float v = (float) (m.getPitchWheelValue() - 8192) / 8192.0f;
         engine.setPitchBend (v); shownPitch.store (v);
     }
+    else if (m.isChannelPressure()) engine.setAftertouch ((float) m.getChannelPressureValue() / 127.0f);
+    else if (m.isAftertouch())      engine.setAftertouch ((float) m.getAfterTouchValue() / 127.0f);
     else if (m.isController())
     {
         const int cc = m.getControllerNumber();
@@ -248,6 +256,56 @@ static void migrateState (juce::ValueTree& vt, int fromVersion)
         };
         put ("keyTrack",  (valueOf ("kbd1", 1.0f) > 0.5f ? 1.0f / 3.0f : 0.0f) + (valueOf ("kbd2", 0.0f) > 0.5f ? 2.0f / 3.0f : 0.0f));
         put ("keyTrack2", (valueOf ("kbd1b", 0.0f) > 0.5f ? 1.0f / 3.0f : 0.0f) + (valueOf ("kbd2b", 0.0f) > 0.5f ? 2.0f / 3.0f : 0.0f));
+    }
+    // 7 -> 8 (Wolfy Wave II, W2-2.1) : 4 filtres ; filterSerial / filterBalance remplacés par le routage de chaque filtre
+    //      (série = « depuis le précédent », parallèle = entrées OSC + LEVEL ; BALANCE devient les LEVEL de F1 et F2).
+    //      ENV 3 / ENV 4 et les sources de matrice 5-6 (neutres) sont ajoutés ; le filtre 2 garde l'enveloppe ENV 1 de l'ancienne version.
+    if (fromVersion < 8)
+    {
+        auto valueOf = [&vt] (const char* id, float def)
+        {
+            for (auto child : vt) if (child.getProperty ("id").toString() == id) return (float) child.getProperty ("value");
+            return def;
+        };
+        auto put = [&vt] (const char* id, float v)
+        {
+            for (auto child : vt) if (child.getProperty ("id").toString() == id) { child.setProperty ("value", v, nullptr); return; }
+            juce::ValueTree n ("PARAM"); n.setProperty ("id", id, nullptr); n.setProperty ("value", v, nullptr); vt.appendChild (n, nullptr);
+        };
+        const bool f2on = valueOf ("filter2On", 0.0f) > 0.5f, parallel = valueOf ("filterSerial", 0.0f) > 0.5f;
+        put (fltId (FltParam::EnvSrc, 1), 0.0f);
+        if (f2on && parallel)
+        {
+            const float t = 0.5f + 0.5f * juce::jlimit (-1.0f, 1.0f, valueOf ("filterBalance", 0.0f));
+            for (int k = (int) FltParam::InOsc1; k <= (int) FltParam::InNoise; ++k) put (fltId ((FltParam) k, 1), 1.0f);
+            put (fltId (FltParam::FromPrev, 1), 0.0f); put (fltId (FltParam::FromPrev, 2), 0.0f); put (fltId (FltParam::FromPrev, 3), 0.0f);
+            put (fltId (FltParam::Level, 0), 1.0f - t); put (fltId (FltParam::Level, 1), t);
+        }
+    }
+    // 8 -> 9 (W2-3) : matrice à plat de 16 emplacements (source choisie par emplacement) ; les anciens emplacements
+    //      modMdK (banque de source M, emplacement K) actifs sont recopiés dans l'ordre ; macros et courbes d'enveloppe neutres.
+    if (fromVersion < 9)
+    {
+        auto valueOf = [&vt] (const juce::String& id)
+        {
+            for (auto child : vt) if (child.getProperty ("id").toString() == id) return (float) child.getProperty ("value");
+            return 0.0f;
+        };
+        auto put = [&vt] (const char* id, float v)
+        {
+            for (auto child : vt) if (child.getProperty ("id").toString() == id) { child.setProperty ("value", v, nullptr); return; }
+            juce::ValueTree n ("PARAM"); n.setProperty ("id", id, nullptr); n.setProperty ("value", v, nullptr); vt.appendChild (n, nullptr);
+        };
+        int slot = 0;
+        for (int m = 1; m <= 6 && slot < plexis::kNumModSlots; ++m)
+            for (int k = 1; k <= 8 && slot < plexis::kNumModSlots; ++k)
+            {
+                const float amt = valueOf ("mod" + juce::String (m) + "a" + juce::String (k));
+                const float dst = valueOf ("mod" + juce::String (m) + "d" + juce::String (k));
+                if (std::abs (amt) < 1.0e-4f || dst < 0.5f) continue;
+                put (modSrcId (slot), (float) (m - 1)); put (modDestId (slot), dst); put (modAmountId (slot), amt);
+                ++slot;
+            }
     }
     vt.setProperty ("stateVersion", kStateVersion, nullptr);
 }

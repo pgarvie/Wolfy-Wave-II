@@ -11,6 +11,7 @@
 #include "gui/OscPanel.h"
 #include "gui/ModPanel.h"
 #include "gui/FilterGraph.h"
+#include "gui/EnvView.h"
 
 using namespace PlexisTheme;
 
@@ -44,7 +45,6 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     static int boxX (int o) { return 12 + (o % 2) * 704; }
     static int boxY (int o) { return kPageY + (o / 2) * 300; }
     // déplacement des anciens panneaux (filtre, enveloppes, LFO, effets) vers la page EDITOR
-    static constexpr float kEnvDx = -235.0f, kEnvDy = -374.0f;      // ENVELOPES (247,480) -> (12,106) ; LFO (799,480) -> (564,106)
 
     explicit Content (WolfyWaveProcessor& p)
         : proc (p), presetModel (p), keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
@@ -53,8 +53,6 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         auto& s = proc.apvts;
         namespace C = ParamChoices;
         using K = IconSelector::Kind;
-        const char* fIds5[]   = { ParamID::fltA, ParamID::fltD, ParamID::fltS, ParamID::fltR, ParamID::fltVel };
-        const char* names5[]  = { "ATK", "DEC", "SUS", "REL", "VEL" };
 
         // ---- BANDEAU --------------------------------------------------------------
         mainTabs.onSelect = [this] (int i) { mainTab = i; setPage(); };
@@ -143,44 +141,46 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         oscMod    = &make<LedToggle> (gOsc, s, ParamID::oscMod, "OSC MOD");
         osc4Ctrl  = &make<LedToggle> (gOsc, s, ParamID::osc4Ctrl, "OSC 4 CTRL");
 
-        // ---- FILTERS : FILTER 1, FILTER 2, ROUTING, ENV 2 --------------------------------------------------
-        const char* ftIds[] = { ParamID::filterType, ParamID::filter2Type }, *cuIds[] = { ParamID::cutoff, ParamID::cutoff2 },
-                   *emIds[] = { ParamID::emphasis, ParamID::emphasis2 }, *coIds[] = { ParamID::contourAmt, ParamID::contourAmt2 },
-                   *ktIds[] = { ParamID::keyTrack, ParamID::keyTrack2 }, *drIds[] = { ParamID::drive1, ParamID::drive2 },
-                   *onFIds[] = { ParamID::filter1On, ParamID::filter2On };
-        for (int f = 0; f < 2; ++f)
+        // ---- FILTERS : 4 rangées (un filtre par oscillateur) + FEEDBACK / FILTER MOD ------------------------
+        for (int f = 0; f < plexis::kNumFilters; ++f)
         {
-            filterOnSw[f] = &make<LedToggle> (gFilt, s, onFIds[f], "ON");
-            filterType[f] = &make<LcdChoice> (gFilt, s, ftIds[f]);
-            cutoff[f]   = &make<Knob> (gFilt, s, cuIds[f], "CUTOFF");
-            emphasis[f] = &make<Knob> (gFilt, s, emIds[f], "RESONANCE");
-            drive[f]    = &make<Knob> (gFilt, s, drIds[f], "DRIVE");
-            keyTrack[f] = &make<Knob> (gFilt, s, ktIds[f], "KEY TRACK");
-            contour[f]  = &make<Knob> (gFilt, s, coIds[f], "ENV AMOUNT");
+            fOn[f]    = &make<LedToggle> (gFilt, s, fltId (FltParam::On, f), "ON");
+            fType[f]  = &make<LcdChoice> (gFilt, s, fltId (FltParam::Type, f));
+            fCut[f]   = &make<Knob> (gFilt, s, fltId (FltParam::Cutoff, f), "CUTOFF");
+            fRes[f]   = &make<Knob> (gFilt, s, fltId (FltParam::Res, f), "RESO");
+            fDrive[f] = &make<Knob> (gFilt, s, fltId (FltParam::Drive, f), "DRIVE");
+            fKey[f]   = &make<Knob> (gFilt, s, fltId (FltParam::KeyTrack, f), "KEY TRK");
+            fCont[f]  = &make<Knob> (gFilt, s, fltId (FltParam::Contour, f), "ENV AMT");
+            fEnv[f]   = &make<LcdChoice> (gFilt, s, fltId (FltParam::EnvSrc, f));
+            fLevel[f] = &make<Knob> (gFilt, s, fltId (FltParam::Level, f), "LEVEL");
+            for (int o = 0; o < plexis::kNumOscillators; ++o)
+                fIn[f][o] = &make<LedToggle> (gFilt, s, fltId ((FltParam) ((int) FltParam::InOsc1 + o), f), ("OSC " + juce::String (o + 1)).toRawUTF8());
+            fIn[f][4] = &make<LedToggle> (gFilt, s, fltId (FltParam::InNoise, f), "NOISE");
+            if (f > 0) fPrev[f] = &make<LedToggle> (gFilt, s, fltId (FltParam::FromPrev, f), ("FROM F" + juce::String (f)).toRawUTF8());
         }
-        routing    = &make<LcdChoice> (gFilt, s, ParamID::filterSerial);
-        balanceKnob = &make<Knob> (gFilt, s, ParamID::filterBalance, "BALANCE F1/F2");
-        fbKnob     = &make<Knob> (gFilt, s, ParamID::fbLevel, "FEEDBACK");
-        filterMod  = &make<LedToggle> (gFilt, s, ParamID::filterMod, "FILTER MOD");
-        for (int i = 0; i < 5; ++i) fltKnobF[i] = &make<Knob> (gFilt, s, fIds5[i], names5[i]);
+        fbKnob    = &make<Knob> (gFilt, s, ParamID::fbLevel, "FEEDBACK");
+        filterMod = &make<LedToggle> (gFilt, s, ParamID::filterMod, "FILTER MOD");
         filterGraph.getState = [this] { return graphState(); };
         gFilt.push_back (&filterGraph); addAndMakeVisible (filterGraph);
 
-        // ---- ENVELOPES (AMP | ENV 2 | ENV 3) ----------------------------------------------
-        const char* fIds[] = { ParamID::fltA, ParamID::fltD, ParamID::fltS, ParamID::fltR, ParamID::fltVel };
-        const char* lIds[] = { ParamID::ldA, ParamID::ldD, ParamID::ldS, ParamID::ldR, ParamID::ldVel };
-        const char* eIds[] = { ParamID::e3A, ParamID::e3D, ParamID::e3S, ParamID::e3R, ParamID::e3Vel };
-        const char* names[] = { "ATK", "DEC", "SUS", "REL", "VEL" };
-        for (int i = 0; i < 5; ++i)
+        // ---- ENVELOPES : AMP + ENV 1..4, côte à côte, avec courbes A / D / R --------------------------
+        const char* envIds[5][5] = { { ParamID::ldA, ParamID::ldD, ParamID::ldS, ParamID::ldR, ParamID::ldVel },
+                                     { ParamID::fltA, ParamID::fltD, ParamID::fltS, ParamID::fltR, ParamID::fltVel },
+                                     { ParamID::e3A, ParamID::e3D, ParamID::e3S, ParamID::e3R, ParamID::e3Vel },
+                                     { envXId (0, 0), envXId (0, 1), envXId (0, 2), envXId (0, 3), envXId (0, 4) },
+                                     { envXId (1, 0), envXId (1, 1), envXId (1, 2), envXId (1, 3), envXId (1, 4) } };
+        const char* names[] = { "ATK", "DEC", "SUS", "REL", "VEL" }, *cnames[] = { "A CURVE", "D CURVE", "R CURVE" };
+        const juce::Colour envCol[5] = { juce::Colour (0xff7fd1ff), juce::Colour (0xff4aa3ff), juce::Colour (0xffffb347), juce::Colour (0xff6bd68a), juce::Colour (0xffe070d8) };
+        for (int e = 0; e < 5; ++e)
         {
-            ldKnob[i]  = &make<Knob> (gEnv, s, lIds[i], names[i]);
-            fltKnob[i] = &make<Knob> (gEnv, s, fIds[i], names[i]);
-            e3Knob[i]  = &make<Knob> (gEnv, s, eIds[i], names[i]);
+            envView[e] = std::make_unique<EnvView> (s, envIds[e][0], envIds[e][1], envIds[e][2], envIds[e][3],
+                                                    envCurveId (e, 0), envCurveId (e, 1), envCurveId (e, 2), envCol[e]);
+            addAndMakeVisible (*envView[e]); gEnv.push_back (envView[e].get());
+            for (int i = 0; i < 5; ++i) envKnob[e][i] = &make<Knob> (gEnv, s, envIds[e][i], names[i]);
+            for (int i = 0; i < 3; ++i) envCurve[e][i] = &make<Knob> (gEnv, s, envCurveId (e, i), cnames[i]);
         }
-        envTabs.onSelect = [this] (int i) { eTab = i; updateTabs(); };
-        gEnv.push_back (&envTabs); addAndMakeVisible (envTabs);
 
-        // ---- LFO (1 | 2) ----------------------------------------------------------------------
+        // ---- LFO 1 et LFO 2, côte à côte -------------------------------------------------------------
         const char* lwIds[] = { ParamID::lfoWave, ParamID::lfo2Wave }, *lsIds[] = { ParamID::lfoSync, ParamID::lfo2Sync },
                    *lrIds[] = { ParamID::lfoRate, ParamID::lfo2Rate }, *ldIds[] = { ParamID::lfoDelay, ParamID::lfo2Delay };
         for (int l = 0; l < 2; ++l)
@@ -190,15 +190,17 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
             lfoRate[l]  = &make<Knob> (gLfo, s, lrIds[l], "RATE");
             lfoDelay[l] = &make<Knob> (gLfo, s, ldIds[l], "DELAY");
         }
-        lfoTabs.onSelect = [this] (int i) { lTab = i; updateTabs(); };
-        gLfo.push_back (&lfoTabs); addAndMakeVisible (lfoTabs);
 
-        // ---- matrice de modulation : 8 emplacements par source (4 visibles) ---------------------
+        // ---- MACROS 1..8 -------------------------------------------------------------------------------
+        for (int m = 0; m < plexis::kNumMacros; ++m) macroKnob[m] = &make<Knob> (gLfo, s, macroId (m), ("MACRO " + juce::String (m + 1)).toRawUTF8());
+
+        // ---- matrice de modulation : 16 emplacements à plat (source -> destination, quantité) ---------------
         auto typesFn = [this] (plexis::SourceType* t) { for (int o = 0; o < 4; ++o) t[o] = (plexis::SourceType) srcType (o); };
-        for (int m = 0; m < plexis::kNumModSources; ++m)
+        for (int k = 0; k < plexis::kNumModSlots; ++k)
         {
-            slotsView[m] = std::make_unique<ModSlotsView> (s, m, typesFn); addAndMakeVisible (*slotsView[m]);
-            (m < 2 ? gLfo : gEnv).push_back (slotsView[m].get());
+            mSrc[k]  = &make<LcdChoice> (gLfo, s, modSrcId (k));
+            mDest[k] = std::make_unique<ModDestButton> (s, modDestId (k), typesFn); addAndMakeVisible (*mDest[k]); gLfo.push_back (mDest[k].get());
+            mAmt[k]  = std::make_unique<AmountBar> (s, modAmountId (k));            addAndMakeVisible (*mAmt[k]);  gLfo.push_back (mAmt[k].get());
         }
 
         // ---- EFFECTS -----------------------------------------------------------
@@ -382,7 +384,8 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         if (! (ed && subTab == 0 && wtEdit >= 0)) hideAll (gOvr);
         for (auto* c : gFilt) c->setVisible (ed && subTab == 1);
         for (auto* c : gFx) c->setVisible (ed && subTab == 3);
-        if (! (ed && subTab == 2)) { hideAll (gEnv); hideAll (gLfo); }
+        for (auto* c : gEnv) c->setVisible (ed && subTab == 2);
+        for (auto* c : gLfo) c->setVisible (ed && subTab == 2);
         repaint();
     }
 
@@ -487,38 +490,42 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         oscMod->setBounds (1442, 670, 110, 15);  osc4Ctrl->setBounds (1580, 670, 130, 15);
 
         // ---- FILTERS (coordonnées absolues de la page) -------------------------------------------------
-        filterGraph.setBounds (24, 138, 1752, 196);
-        for (int f = 0; f < 2; ++f)
+        filterGraph.setBounds (24, 134, 1520, 186);
+        fbKnob->place (1630, 214, 46, 110);  filterMod->setBounds (1572, 270, 150, 15);
+        for (int f = 0; f < plexis::kNumFilters; ++f)
         {
-            const int x = 12 + f * 652, y = 358;
-            filterOnSw[f]->setBounds (x + 14, y + 38, 52, 18);
-            filterType[f]->setBounds (x + 76, y + 35, 190, 24);
-            const float cx0 = (float) x + 72.0f, cy = (float) y + 116.0f;
-            cutoff[f]->place (cx0, cy, 48);  emphasis[f]->place (cx0 + 125, cy, 48);  drive[f]->place (cx0 + 250, cy, 48);
-            keyTrack[f]->place (cx0 + 375, cy, 48);  contour[f]->place (cx0 + 500, cy, 48);
+            const int y = 332 + f * 90;
+            fOn[f]->setBounds (26, y + 38, 56, 18);   fType[f]->setBounds (92, y + 34, 160, 24);
+            const float cy = (float) y + 54.0f;
+            fCut[f]->place (310, cy, 34, 64);  fRes[f]->place (378, cy, 34, 64);  fDrive[f]->place (446, cy, 34, 64);
+            fKey[f]->place (514, cy, 34, 64);  fCont[f]->place (582, cy, 34, 64);
+            fEnv[f]->setBounds (630, y + 34, 80, 24);
+            fLevel[f]->place (758, cy, 34, 64);
+            for (int o = 0; o < 5; ++o) fIn[f][o]->setBounds (830 + o * 84, y + 38, 78, 16);
+            if (fPrev[f]) fPrev[f]->setBounds (1262, y + 38, 108, 16);
         }
-        routing->setBounds (1316 + 16, 358 + 36, 200, 24);
-        filterMod->setBounds (1316 + 250, 358 + 40, 130, 15);
-        balanceKnob->place (1316 + 110, 358 + 116, 48, 130);  fbKnob->place (1316 + 270, 358 + 116, 48, 110);
-        for (int i = 0; i < 5; ++i) fltKnobF[i]->place (430.0f + 120.0f * (float) i, 640, 44);
 
-        // ---- ENVELOPES ----------------------------------------------------------------------------
-        envTabs.setBounds (259, 510, 516, 26);
-        const float ex[] = { 285, 335, 385, 435, 485 };
-        for (int i = 0; i < 5; ++i) { ldKnob[i]->place (ex[i], 596, 40, 50); fltKnob[i]->place (ex[i], 596, 40, 50); e3Knob[i]->place (ex[i], 596, 40, 50); }
-        slotsView[2]->setBounds (530, 548, 245, 4 * ModSlotsView::kRowH + 22);
-        slotsView[3]->setBounds (530, 548, 245, 4 * ModSlotsView::kRowH + 22);
-
-        // ---- LFO ---------------------------------------------------------------------------------------
-        lfoTabs.setBounds (811, 510, 516, 26);
+        // ---- MOD : ENVELOPES (5 boîtes), LFO, MACROS, MATRICE ----------------------------------------------
+        for (int e = 0; e < 5; ++e)
+        {
+            const int x = 12 + e * 357;
+            envView[e]->setBounds (x + 10, 136, 328, 100);
+            for (int i = 0; i < 5; ++i) envKnob[e][i]->place ((float) x + 40.0f + 67.0f * (float) i, 272, 36, 60);
+            for (int i = 0; i < 3; ++i) envCurve[e][i]->place ((float) x + 74.0f + 100.0f * (float) i, 332, 30, 70);
+        }
         for (int l = 0; l < 2; ++l)
         {
-            lfoWave[l]->setBounds (811, 556, 69, 41);
-            lfoSync[l]->setBounds (811, 622, 74, 23);
-            lfoRate[l]->place (944, 590, 36, 60);  lfoDelay[l]->place (1008, 590, 36, 60);
+            const int x = 12 + l * 429;
+            lfoWave[l]->setBounds (x + 16, 452, 69, 41);
+            lfoSync[l]->setBounds (x + 16, 500, 74, 23);
+            lfoRate[l]->place ((float) x + 170.0f, 488, 40, 70);  lfoDelay[l]->place ((float) x + 270.0f, 488, 40, 70);
         }
-        slotsView[0]->setBounds (1060, 548, 267, 4 * ModSlotsView::kRowH + 22);
-        slotsView[1]->setBounds (1060, 548, 267, 4 * ModSlotsView::kRowH + 22);
+        for (int m = 0; m < plexis::kNumMacros; ++m) macroKnob[m]->place (936.0f + 108.0f * (float) m, 488, 40, 70);
+        for (int k = 0; k < plexis::kNumModSlots; ++k)
+        {
+            const int col = k / 4, row = k % 4, x = 24 + col * 440, y = 588 + row * 25;
+            mSrc[k]->setBounds (x, y, 100, 22);  mDest[k]->setBounds (x + 106, y, 192, 22);  mAmt[k]->setBounds (x + 304, y, 124, 22);
+        }
 
         // ---- EFFECTS : une boîte par effet ------------------------------------------------------------
         distAmt->place (72, 206, 50, 80);  distTone->place (162, 206, 50, 80);  distLevel->place (252, 206, 50, 80);
@@ -526,10 +533,6 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         chorus1->setBounds (432, 160, 70, 40);  chorus2->setBounds (512, 160, 70, 40);
         chRate->place (656, 206, 50, 80);  chMix->place (746, 206, 50, 80);
 
-        // décalage des anciens panneaux vers la page EDITOR
-        auto shift = [] (const Grp& g, float dx, float dy) { for (auto* c : g) c->setTopLeftPosition (c->getX() + juce::roundToInt (dx), c->getY() + juce::roundToInt (dy)); };
-        shift (gEnv, kEnvDx, kEnvDy);
-        shift (gLfo, kEnvDx, kEnvDy);
 
         // ---- OPTIONS ---------------------------------------------------------------------------------
         limiter->setBounds (40, 156, 110, 15);  a440->setBounds (40, 190, 110, 15);
@@ -548,32 +551,32 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     // Onglets : visibilité des jeux de contrôles
     void updateTabs()
     {
-        envTabs.setSelected (eTab); lfoTabs.setSelected (lTab);
-        for (int i = 0; i < 5; ++i) { ldKnob[i]->setVisible (eTab == 0); fltKnob[i]->setVisible (eTab == 1); e3Knob[i]->setVisible (eTab == 2); }
-        slotsView[2]->setVisible (eTab == 1); slotsView[3]->setVisible (eTab == 2);
-        for (int l = 0; l < 2; ++l)
-        {
-            lfoWave[l]->setVisible (l == lTab); lfoSync[l]->setVisible (l == lTab); lfoRate[l]->setVisible (l == lTab); lfoDelay[l]->setVisible (l == lTab);
-            slotsView[l]->setVisible (l == lTab);
-        }
-        const bool ed = mainTab == 1;
-        // les barres d'onglets des pages sont réaffichées avec leur page (correctif W2-1.1)
-        envTabs.setVisible (ed && subTab == 2); lfoTabs.setVisible (ed && subTab == 2);
         repaint();
     }
 
-    FilterGraph::State graphState() const
+    plexis::FilterNet graphState() const
     {
-        auto& a = proc.apvts;
-        auto v = [&a] (const char* id) { return a.getRawParameterValue (id)->load(); };
-        FilterGraph::State st;
-        st.on1 = v (ParamID::filter1On) > 0.5f;  st.on2 = v (ParamID::filter2On) > 0.5f;
-        st.serial = v (ParamID::filterSerial) < 0.5f;
-        st.t1 = (plexis::FilterType) (int) v (ParamID::filterType);   st.t2 = (plexis::FilterType) (int) v (ParamID::filter2Type);
-        st.cut1 = v (ParamID::cutoff);  st.cut2 = v (ParamID::cutoff2);
-        st.res1 = v (ParamID::emphasis); st.res2 = v (ParamID::emphasis2);
-        st.balance = v (ParamID::filterBalance);
-        return st;
+        auto v = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
+        plexis::FilterNet n;
+        for (int f = 0; f < plexis::kNumFilters; ++f)
+        {
+            n.on[f] = v (fltId (FltParam::On, f)) > 0.5f;
+            n.type[f] = (plexis::FilterType) juce::jlimit (0, 3, (int) std::lround (v (fltId (FltParam::Type, f))));
+            n.cut[f] = v (fltId (FltParam::Cutoff, f)); n.res[f] = v (fltId (FltParam::Res, f)); n.level[f] = v (fltId (FltParam::Level, f));
+            n.fromPrev[f] = f > 0 && v (fltId (FltParam::FromPrev, f)) > 0.5f;
+            n.hasIn[f] = v (fltId (FltParam::InNoise, f)) > 0.5f;
+            for (int o = 0; o < plexis::kNumOscillators; ++o) if (v (fltId ((FltParam) ((int) FltParam::InOsc1 + o), f)) > 0.5f) n.hasIn[f] = true;
+        }
+        return n;
+    }
+    size_t graphSignature() const
+    {
+        const auto n = graphState();
+        size_t h = 1469598103u;
+        for (int f = 0; f < plexis::kNumFilters; ++f)
+            for (double x : { (double) n.on[f], (double) n.type[f], n.cut[f], n.res[f], n.level[f], (double) n.fromPrev[f], (double) n.hasIn[f] })
+                h = h * 1099511628211ull + (size_t) std::llround (x * 100.0);
+        return h;
     }
 
     // Lignes de résumé des emplacements de la matrice qui visent un ensemble de destinations
@@ -581,28 +584,27 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     {
         juce::StringArray out;
         plexis::SourceType t[4]; for (int o = 0; o < 4; ++o) t[o] = (plexis::SourceType) srcType (o);
-        const char* srcName[] = { "LFO 1", "LFO 2", "ENV 2", "ENV 3" };
-        for (int m = 0; m < plexis::kNumModSources; ++m)
-            for (int k = 0; k < plexis::kModSlotsStored; ++k)
-            {
-                const int d = juce::roundToInt (proc.apvts.getRawParameterValue (modDestId (m, k))->load());
-                const float a = proc.apvts.getRawParameterValue (modAmountId (m, k))->load();
-                if (d < destLo || d > destHi || std::abs (a) < 0.005f || ! plexis::modDestValid (d, t)) continue;
-                char nm[48]; plexis::modDestName (d, t, nm, 48);
-                const int pct = juce::roundToInt (a * 100.0f);
-                out.add (juce::String (srcName[m]) + "  " + (pct > 0 ? "+" : "") + juce::String (pct) + " %  " + juce::String (nm));
-            }
+        for (int k = 0; k < plexis::kNumModSlots; ++k)
+        {
+            const int d = juce::roundToInt (proc.apvts.getRawParameterValue (modDestId (k))->load());
+            const float a = proc.apvts.getRawParameterValue (modAmountId (k))->load();
+            if (d < destLo || d > destHi || std::abs (a) < 0.005f || ! plexis::modDestValid (d, t)) continue;
+            const int src = juce::jlimit (0, plexis::kNumModSources - 1, juce::roundToInt (proc.apvts.getRawParameterValue (modSrcId (k))->load()));
+            char nm[48]; plexis::modDestName (d, t, nm, 48);
+            const int pct = juce::roundToInt (a * 100.0f);
+            out.add (juce::String (plexis::modSourceName (src)) + "  " + (pct > 0 ? "+" : "") + juce::String (pct) + " %  " + juce::String (nm));
+        }
         return out;
     }
     size_t modSignature() const
     {
         size_t h = 1469598103u;
-        for (int m = 0; m < plexis::kNumModSources; ++m)
-            for (int k = 0; k < plexis::kModSlotsStored; ++k)
-            {
-                h = h * 1099511628211ull + (size_t) std::lround (proc.apvts.getRawParameterValue (modDestId (m, k))->load());
-                h = h * 1099511628211ull + (size_t) std::lround (proc.apvts.getRawParameterValue (modAmountId (m, k))->load() * 1000.0f + 1000.0f);
-            }
+        for (int k = 0; k < plexis::kNumModSlots; ++k)
+        {
+            h = h * 1099511628211ull + (size_t) std::lround (proc.apvts.getRawParameterValue (modSrcId (k))->load());
+            h = h * 1099511628211ull + (size_t) std::lround (proc.apvts.getRawParameterValue (modDestId (k))->load());
+            h = h * 1099511628211ull + (size_t) std::lround (proc.apvts.getRawParameterValue (modAmountId (k))->load() * 1000.0f + 1000.0f);
+        }
         return h;
     }
 
@@ -635,7 +637,9 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         bigView.refresh(); bigView.tickStatus();
         if (wtEdit >= 0) { const int ti = tableIndexOf (wtEdit); if (ti != lastTableIdx) { lastTableIdx = ti; repaint(); } }
         for (int o = 0; o < 4; ++o) if (wave[o]->getIndex() != lastWave[o]) { lastWave[o] = wave[o]->getIndex(); repaint(); }
-        { const size_t h = modSignature(); if (h != lastModSig) { lastModSig = h; repaint(); for (auto& sv : slotsView) if (sv) sv->repaint(); } }
+        { const size_t g = graphSignature(); if (g != lastGraphSig) { lastGraphSig = g; filterGraph.repaint(); } }
+        { const size_t h = modSignature(); if (h != lastModSig) { lastModSig = h; repaint(); } }
+        for (auto& ev : envView) if (ev) { const size_t h = ev->signature(); (void) h; ev->repaint(); }
     }
 
     // ------------------------------------------------------------------------------
@@ -777,33 +781,35 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     // ---- page FILTERS ---------------------------------------------------------------------------------------
     void paintFilter (juce::Graphics& g)
     {
-        drawPanel (g, { 12, 106, 1776, 240 }, "FILTER RESPONSE");
-        const char* names[] = { "FILTER 1", "FILTER 2" };
-        for (int f = 0; f < 2; ++f)
+        drawPanel (g, { 12, 106, 1776, 220 }, "FILTER RESPONSE");
+        for (int f = 0; f < plexis::kNumFilters; ++f)
         {
-            drawPanel (g, { (float) (12 + f * 652), 358, 640, 200 }, names[f]);
-            const int lo = f == 0 ? plexis::kModDestF1Cut : plexis::kModDestF2Cut;
-            const auto lines = modLines (lo, lo + 1);
-            const juce::String ml = lines.isEmpty() ? juce::String ("Mod : aucune") : "Mod : " + lines.joinIntoString ("  |  ");
-            text (g, ml, (float) (24 + f * 652), 534, 610, 16, 11.0f, lines.isEmpty() ? textDim : PlexisTheme::text, juce::Justification::centredLeft, false);
+            const float y = (float) (332 + f * 90);
+            drawPanel (g, { 12, y, 1776, 86 }, "FILTER " + juce::String (f + 1));
+            g.setColour (FilterGraph::colourOf (f)); g.fillRoundedRectangle (14.0f, y + 6.0f, 6.0f, 14.0f, 2.0f);
+            text (g, "IN", 804, y + 38, 24, 16, 10.5f, textDim, juce::Justification::centredLeft, true, 0.04f);
+            const int lo = plexis::modDestFiltCut (f), hi = plexis::modDestFiltRes (f);
+            const auto lines = modLines (lo, hi);
+            for (int i = 0; i < juce::jmin (2, lines.size()); ++i)
+                text (g, lines[i], 1390, y + 30.0f + 18.0f * (float) i, 390, 16, 11.0f, PlexisTheme::text, juce::Justification::centredLeft, false);
+            if (lines.isEmpty()) text (g, "Mod : aucune", 1390, y + 30, 390, 16, 11.0f, textDim, juce::Justification::centredLeft, false);
         }
-        drawPanel (g, { 1316, 358, 472, 200 }, "ROUTING");
-        text (g, "BALANCE : actif en PARALLELE seulement", 1328, 534, 300, 16, 11.0f, textDim, juce::Justification::centredLeft, false);
-        drawPanel (g, { 12, 570, 1776, 126 }, "FILTER ENVELOPE  (ENV 2)");
-        text (g, "ATK  DEC  SUS  REL  VEL   -  meme enveloppe que l'onglet ENV 2 de la page MOD", 1100, 640, 640, 16, 11.0f, textDim, juce::Justification::centredLeft, false);
     }
 
     // ---- page MOD (enveloppes + LFO) -----------------------------------------------------------------------
     void paintMod (juce::Graphics& g)
     {
-        g.saveState(); g.addTransform (juce::AffineTransform::translation (kEnvDx, kEnvDy));
-        drawPanel (g, { 247, 480, 540, 214 }, "ENVELOPES");
-        drawPanel (g, { 799, 480, 540, 214 }, "LFO");
-        if (eTab == 0) text (g, "VCA : enveloppe de volume fixe (non modulable)", 530, 556, 245, 40, 11.0f, textDim, juce::Justification::topLeft, false);
-        if (eTab == 1) text (g, "ENV 2 : contour de filtre par defaut", 259, 548, 250, 16, 11.0f, textDim, juce::Justification::centredLeft, false);
-        if (eTab == 2) text (g, "ENV 3 : enveloppe generale", 259, 548, 250, 16, 11.0f, textDim, juce::Justification::centredLeft, false);
-        ctext (g, "SYNC", 848, 654, 74, 12.0f, PlexisTheme::text);
-        g.restoreState();
+        const char* en[] = { "AMP", "ENV 1", "ENV 2", "ENV 3", "ENV 4" };
+        for (int e = 0; e < 5; ++e)
+        {
+            drawPanel (g, { (float) (12 + e * 357), 106, 348, 300 }, en[e]);
+            text (g, e == 0 ? "VCA (fixe)" : "source de matrice", (float) (12 + e * 357 + 160), 112, 180, 16, 10.5f, textDim, juce::Justification::centredRight, false);
+        }
+        drawPanel (g, { 12, 416, 420, 130 }, "LFO 1");
+        drawPanel (g, { 441, 416, 420, 130 }, "LFO 2");
+        drawPanel (g, { 870, 416, 918, 130 }, "MACROS");
+        for (int l = 0; l < 2; ++l) ctext (g, "SYNC", (float) (12 + l * 429 + 16 + 37), 527, 74, 12.0f, PlexisTheme::text);
+        drawPanel (g, { 12, 556, 1776, 140 }, "MODULATION MATRIX  (16 emplacements : source -> destination)");
     }
 
     // ---- page FX ---------------------------------------------------------------------------------------------------
@@ -841,23 +847,24 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
 
     Knob *tune{}, *glide{}, *modMix{}, *volume{}, *xmod{}, *noiseKnob{}, *detune{}, *spread{}, *drift{}, *velAmp{},
          *distAmt{}, *distTone{}, *distLevel{}, *chRate{}, *chMix{};
-    Knob *range[4] {}, *freq[4] {}, *fine[4] {}, *pan[4] {}, *shape[4] {}, *level[4] {}, *fltKnob[5] {}, *ldKnob[5] {}, *e3Knob[5] {};
-    Knob *cutoff[2] {}, *emphasis[2] {}, *contour[2] {}, *drive[2] {}, *keyTrack[2] {}, *fltKnobF[5] {}, *balanceKnob{}, *fbKnob{}, *lfoRate[2] {}, *lfoDelay[2] {};
+    Knob *range[4] {}, *freq[4] {}, *fine[4] {}, *pan[4] {}, *shape[4] {}, *level[4] {}, *envKnob[5][5] {}, *envCurve[5][3] {}, *macroKnob[8] {};
+    Knob *fCut[4] {}, *fRes[4] {}, *fDrive[4] {}, *fKey[4] {}, *fCont[4] {}, *fLevel[4] {}, *fbKnob{}, *lfoRate[2] {}, *lfoDelay[2] {};
     IconSelector *wave[4] {}, *lfoWave[2] {};
     RockerSwitch *noiseOn{}, *distOn{}, *glideOn{}, *releaseOn{};
     LedToggle *onSw[4] {}, *rnd[4] {}, *oscMod{}, *osc4Ctrl{}, *sync2{}, *ring2{}, *sync3{}, *ring3{}, *lo4{}, *kbd4{},
-              *filterMod{}, *legato{}, *autoDamp{}, *a440{}, *limiter{}, *filterOnSw[2] {};
-    LcdChoice *filterType[2] {}, *routing{}, *lfoSync[2] {}, *transpose{}, *bend{}, *polyphony{}, *unison{};
+              *filterMod{}, *legato{}, *autoDamp{}, *a440{}, *limiter{}, *fOn[4] {}, *fIn[4][5] {}, *fPrev[4] {};
+    LcdChoice *fType[4] {}, *fEnv[4] {}, *lfoSync[2] {}, *transpose{}, *bend{}, *polyphony{}, *unison{};
     RadioGrid* voiceMode{};
     FilterGraph filterGraph;
     ChorusPad *chorus1{}, *chorus2{};
     NoiseColorStrip* noiseColor{};
     TabBar mainTabs { juce::StringArray { "PRESETS", "EDITOR", "OPTIONS" } }, subTabs { juce::StringArray { "OSC", "FILTERS", "MOD", "FX" } };
-    TabBar envTabs { juce::StringArray { "AMP", "ENV 2", "ENV 3" } },
-           lfoTabs { juce::StringArray { "LFO 1", "LFO 2" } };
-    std::unique_ptr<ModSlotsView> slotsView[plexis::kNumModSources];
-    int mainTab = 1, subTab = 0, eTab = 1, lTab = 0;
-    size_t lastModSig = 0;
+    std::unique_ptr<EnvView> envView[5];
+    LcdChoice* mSrc[plexis::kNumModSlots] {};
+    std::unique_ptr<ModDestButton> mDest[plexis::kNumModSlots];
+    std::unique_ptr<AmountBar> mAmt[plexis::kNumModSlots];
+    int mainTab = 1, subTab = 0;
+    size_t lastModSig = 0, lastGraphSig = 0;
     Wheel *pitchWheel{}, *modWheel{};
     LevelMeter meterL, meterR;
     ActionButton initBtn { "INIT" }, importBtn { "IMPORT WAV" }, closeBtn { "FERMER" };

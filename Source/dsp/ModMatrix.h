@@ -27,21 +27,33 @@
 
 namespace plexis
 {
-constexpr int kNumModSources   = 4;      // LFO 1, LFO 2, ENV 2, ENV 3
-constexpr int kModSrcLfo1 = 0, kModSrcLfo2 = 1, kModSrcEnv2 = 2, kModSrcEnv3 = 3;
+constexpr int kNumModSources   = 19;     // voir kModSrc* ci-dessous
+constexpr int kNumModSlots     = 16;     // matrice à plat : chaque emplacement choisit sa source, sa destination, sa quantité
+constexpr int kNumMacros       = 8;
+constexpr int kModSrcLfo1 = 0, kModSrcLfo2 = 1, kModSrcEnv2 = 2, kModSrcEnv3 = 3, kModSrcEnv4 = 4, kModSrcEnv5 = 5;   // indices internes ; l'interface les nomme ENV 1..4
+constexpr int kModSrcVelocity = 6, kModSrcAftertouch = 7, kModSrcModWheel = 8, kModSrcPitchBend = 9, kModSrcKey = 10, kModSrcMacro1 = 11;
+inline const char* modSourceName (int s)
+{
+    static const char* n[] = { "LFO 1", "LFO 2", "ENV 1", "ENV 2", "ENV 3", "ENV 4", "VELOCITY", "AFTERTOUCH", "MOD WHEEL", "PITCH BEND", "KEY",
+                               "MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4", "MACRO 5", "MACRO 6", "MACRO 7", "MACRO 8" };
+    return (s >= 0 && s < kNumModSources) ? n[s] : "?";
+}
 constexpr int kMaxModTargets   = 6;      // paramètres modulables par source (k = 2..7)
 
 constexpr int kModDestOff = 0, kModDestPitch = 1, kModDestF1Cut = 2, kModDestF1Res = 3, kModDestF2Cut = 4, kModDestF2Res = 5;
 constexpr int kModDestOscBase = 6, kModDestPerOsc = 8;
-constexpr int kNumModDest = kModDestOscBase + kModDestPerOsc * kNumOscillators;   // 38
+constexpr int kModDestFxBase = kModDestOscBase + kModDestPerOsc * kNumOscillators;   // 38 : F3 CUT, F3 RES, F4 CUT, F4 RES
+constexpr int kNumModDest = kModDestFxBase + 4;                                       // 42
+inline constexpr int modDestFiltCut (int f) { return f < 2 ? kModDestF1Cut + 2 * f : kModDestFxBase + 2 * (f - 2); }
+inline constexpr int modDestFiltRes (int f) { return modDestFiltCut (f) + 1; }
 
 constexpr int kModPitchSemis = 12;       // PITCH : demi-tons à 100 %
 constexpr int kModCutoffOct  = 5;        // CUTOFF : octaves à 100 %
 
 inline constexpr int modDestOsc (int osc, int k) { return kModDestOscBase + kModDestPerOsc * osc + k; }   // k : 0 pitch, 1 level, 2.. paramètres
 
-struct ModSlot { int dest = kModDestOff; float amount = 0.0f; };
-struct ModBank { ModSlot slot[kNumModSources][kModSlotsStored]; };
+struct ModSlot { int src = 0; int dest = kModDestOff; float amount = 0.0f; };
+struct ModBank { ModSlot slot[kNumModSlots]; };
 
 // Paramètres modulables d'un type de source : indices dans ses paramètres génériques P1..P8
 struct ModTargets { int n = 0; int idx[kMaxModTargets] {}; };
@@ -58,7 +70,7 @@ inline ModTargets sourceModTargets (SourceType t)
 inline bool modDestValid (int dest, const SourceType types[kNumOscillators])
 {
     if (dest <= kModDestOff || dest >= kNumModDest) return false;
-    if (dest < kModDestOscBase) return true;
+    if (dest < kModDestOscBase || dest >= kModDestFxBase) return true;
     const int o = (dest - kModDestOscBase) / kModDestPerOsc, k = (dest - kModDestOscBase) % kModDestPerOsc;
     return k < 2 || (k - 2) < sourceModTargets (types[o]).n;
 }
@@ -67,8 +79,8 @@ inline bool modDestValid (int dest, const SourceType types[kNumOscillators])
 inline float modDestSpan (int dest, const SourceType types[kNumOscillators])
 {
     if (dest == kModDestPitch) return (float) kModPitchSemis;
-    if (dest == kModDestF1Cut || dest == kModDestF2Cut) return (float) kModCutoffOct;
-    if (dest < kModDestOscBase) return 1.0f;
+    for (int f = 0; f < kNumFilters; ++f) if (dest == modDestFiltCut (f)) return (float) kModCutoffOct;
+    if (dest < kModDestOscBase || dest >= kModDestFxBase) return 1.0f;
     const int o = (dest - kModDestOscBase) / kModDestPerOsc, k = (dest - kModDestOscBase) % kModDestPerOsc;
     if (k == 0) return (float) kModPitchSemis;
     if (k == 1) return 1.0f;
@@ -82,6 +94,8 @@ inline void modDestName (int dest, const SourceType types[kNumOscillators], char
 {
     static const char* fixed[] = { "OFF", "PITCH (ALL)", "F1 CUTOFF", "F1 EMPHASIS", "F2 CUTOFF", "F2 EMPHASIS" };
     if (dest >= 0 && dest < kModDestOscBase) { std::snprintf (buf, (size_t) size, "%s", fixed[dest]); return; }
+    if (dest >= kModDestFxBase && dest < kNumModDest)
+    { const int f = 2 + (dest - kModDestFxBase) / 2; std::snprintf (buf, (size_t) size, "F%d %s", f + 1, (dest - kModDestFxBase) % 2 ? "EMPHASIS" : "CUTOFF"); return; }
     if (dest < kModDestOscBase || dest >= kNumModDest) { std::snprintf (buf, (size_t) size, "?"); return; }
     const int o = (dest - kModDestOscBase) / kModDestPerOsc, k = (dest - kModDestOscBase) % kModDestPerOsc;
     if (k == 0) { std::snprintf (buf, (size_t) size, "OSC %d PITCH", o + 1); return; }

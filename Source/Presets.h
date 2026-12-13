@@ -68,7 +68,8 @@ namespace PresetBuild
     // Emplacement de matrice : source m (0..3), emplacement k (0..7), destination, quantité -1..+1
     inline Values mod (int m, int k, int dest, float amount)
     {
-        return { { modDestId (m, k), (float) dest }, { modAmountId (m, k), amount } };
+        const int slot = k * 4 + m;          // emplacement à plat (m < 4, k < 4) ; la source garde son indice
+        return { { modSrcId (slot), (float) m }, { modDestId (slot), (float) dest }, { modAmountId (slot), amount } };
     }
     inline int dOsc (int osc1based, int k) { return D::modDestOsc (osc1based - 1, k); }   // k : 0 pitch, 1 level, 2.. paramètres
     // paramètres de modulation : VA -> SHAPE = 2 ; WT -> POSITION 2, WARP AMT 3, PHASE 4, SMOOTH 5
@@ -81,9 +82,9 @@ namespace PresetBuild
         Values v {
             { sync2, 0 }, { ring2, 0 }, { sync3, 0 }, { ring3, 0 }, { osc4Lo, 0 }, { osc4Kbd, 1 },
             { oscMod, 0 }, { osc4Ctrl, 0 }, { modMix, 0 }, { xmod, 0 },
-            { noiseOn, 0 }, { noiseLevel, 0 }, { filterMod, 0 }, { keyTrack, 0 }, { filter1On, 1 }, { drive1, 0 }, { drive2, 0 }, { filterBalance, 0 }, { fbLevel, 0 },
+            { noiseOn, 0 }, { noiseLevel, 0 }, { filterMod, 0 }, { keyTrack, 0 }, { filter1On, 1 }, { drive1, 0 }, { drive2, 0 }, { fbLevel, 0 },
             { filterType, 0 }, { cutoff, 6000 }, { emphasis, 0.15f }, { contourAmt, 0.25f },
-            { filter2On, 0 }, { filterSerial, 0 }, { filter2Type, 0 }, { cutoff2, 2000 }, { emphasis2, 0.2f }, { contourAmt2, 0 }, { keyTrack2, 0 },
+            { filter2On, 0 }, { filter2Type, 0 }, { cutoff2, 2000 }, { emphasis2, 0.2f }, { contourAmt2, 0 }, { keyTrack2, 0 },
             { fltA, 0.002f }, { fltD, 0.5f }, { fltS, 0.2f }, { fltR, 0.3f }, { fltVel, 0 },
             { ldA, 0.003f }, { ldD, 0.4f }, { ldS, 0.75f }, { ldR, 0.25f }, { ldVel, 0 },
             { e3A, 0.01f }, { e3D, 0.5f }, { e3S, 0.5f }, { e3R, 0.3f }, { e3Vel, 0 },
@@ -92,10 +93,12 @@ namespace PresetBuild
             { distOn, 0 }, { chorus1, 0 }, { chorus2, 0 }, { chorusMix, 0.4f },
             { lfoSync, 0 }, { lfoRate, 5.5f }, { lfoWave, 0 }, { lfoDelay, 0.3f },
             { lfo2Sync, 0 }, { lfo2Rate, 0.8f }, { lfo2Wave, 1 }, { lfo2Delay, 0 } };
-        for (int m = 0; m < D::kNumModSources; ++m)
-            for (int k = 0; k < D::kModSlotsStored; ++k) { v.push_back ({ modDestId (m, k), 0.0f }); v.push_back ({ modAmountId (m, k), 0.0f }); }
-        for (auto& x : osc (1, 2, 3, 0.0f, 0.8f)) v.push_back (x);
-        for (int n = 2; n <= 4; ++n) for (auto& x : osc (n, 2, 3, 0.0f, 0.0f, 0.0f, false)) v.push_back (x);
+        for (int k = 0; k < D::kNumModSlots; ++k) { v.push_back ({ modSrcId (k), 0.0f }); v.push_back ({ modDestId (k), 0.0f }); v.push_back ({ modAmountId (k), 0.0f }); }
+        for (int k = 0; k < D::kNumMacros; ++k) v.push_back ({ macroId (k), 0.0f });
+        for (int e = 0; e < 5; ++e) for (int k = 0; k < 3; ++k) v.push_back ({ envCurveId (e, k), 0.0f });
+        for (auto& x : wt (1, 0, 0.0f, 0.8f)) v.push_back (x);          // WOLFY WAVE II : OSC 1 et OSC 2 en wavetable
+        for (auto& x : wt (2, 0, 0.0f, 0.0f)) v.push_back (x);
+        for (int n = 3; n <= 4; ++n) for (auto& x : osc (n, 2, 3, 0.0f, 0.0f, 0.0f, false)) v.push_back (x);
         return v;
     }
 
@@ -168,7 +171,8 @@ inline const std::vector<FactoryPreset>& getFactoryPresets()
 
         make ("Dual Filter Formant", { osc (1, 2, 3, 0.0f, 0.7f), osc (2, 2, 3, 0.0f, 0.5f, 0.07f), osc (3, 0, 0, 0, 0, 0, false), osc (4, 0, 0, 0, 0, 0, false),
                                        mod (1, 0, D::kModDestF1Cut, 0.5f), mod (1, 1, D::kModDestF2Cut, -0.5f), mod (0, 0, D::kModDestF2Res, 0.2f),
-                                       Values { { filter2On, 1 }, { filterSerial, 1 }, { filterType, 2 }, { filter2Type, 2 }, { cutoff, 700 }, { cutoff2, 2400 },
+                                       Values { { filter2On, 1 }, { fltId (FltParam::InOsc1, 1), 1 }, { fltId (FltParam::InOsc2, 1), 1 }, { fltId (FltParam::InOsc3, 1), 1 }, { fltId (FltParam::InOsc4, 1), 1 },
+                                                { fltId (FltParam::InNoise, 1), 1 }, { fltId (FltParam::FromPrev, 1), 0 }, { fltId (FltParam::FromPrev, 2), 0 }, { fltId (FltParam::FromPrev, 3), 0 }, { fltId (FltParam::Level, 0), 0.5f }, { fltId (FltParam::Level, 1), 0.5f }, { filterType, 2 }, { filter2Type, 2 }, { cutoff, 700 }, { cutoff2, 2400 },
                                                 { emphasis, 0.55f }, { emphasis2, 0.55f }, { contourAmt, 0.0f }, { lfo2Rate, 0.5f }, { lfoRate, 4.0f }, { lfoWave, 0 },
                                                 { ldA, 0.1f }, { ldS, 0.9f }, { ldR, 0.5f }, { chorus1, 1 }, { chorusMix, 0.35f } } }),
 

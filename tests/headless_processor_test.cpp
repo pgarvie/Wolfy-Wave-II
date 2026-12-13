@@ -33,6 +33,9 @@ int main()
     juce::File tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("wolfy_headless"); tmp.createDirectory();
 
     WolfyWaveProcessor a; a.setPlayConfigDetails (0, 2, 48000, 512); a.prepareToPlay (48000, 512);
+    CHECK (a.getProgramName (a.getCurrentProgram()) == "Glass Bells" && std::lround (a.apvts.getRawParameterValue ("src1Type")->load()) == 1,
+           "programme de depart : %s, OSC 1 en wavetable", a.getProgramName (a.getCurrentProgram()).toRawUTF8());
+    a.setCurrentProgram (0);          // Mono Brass : valeurs par defaut, sans chorus (niveaux reproductibles d'une instance a l'autre)
     CHECK (a.apvts.state.getType().toString() == "WolfyWaveState", "processeur construit (%d parametres)", (int) a.getParameters().size());
 
     setP (a, "src1Type", 0); Out va = render (a, 57, 20); off (a);
@@ -134,9 +137,9 @@ int main()
         // un emplacement ENV 3 -> OSC 1 LEVEL -100 % via les parametres coupe le son ; remis a 0 il revient
         m.setCurrentProgram (1);                                        // Init : OSC 1 seul
         Out ref = render (m, 57, 20); off (m);
-        setP (m, "mod4d1", (float) plexis::modDestOsc (0, 1)); setP (m, "mod4a1", -1.0f); setP (m, "e3S", 1.0f); setP (m, "e3A", 0.001f);
+        setP (m, "mS1", 3.0f); setP (m, "mD1", (float) plexis::modDestOsc (0, 1)); setP (m, "mA1", -1.0f); setP (m, "e3S", 1.0f); setP (m, "e3A", 0.001f);
         Out cut = render (m, 57, 30); off (m);
-        setP (m, "mod4a1", 0.0f);
+        setP (m, "mA1", 0.0f);
         Out back = render (m, 57, 20); off (m);
         CHECK (ref.rms > 0.01 && cut.rms < 0.25 * ref.rms && back.rms > 0.5 * ref.rms,
                "parametres de matrice : rms %.3f (neutre), %.3f (ENV 3 -> OSC 1 LEVEL -100 %%), %.3f (remis a 0)", ref.rms, cut.rms, back.rms);
@@ -166,6 +169,21 @@ int main()
             const float kt = q.apvts.getRawParameterValue ("keyTrack")->load();
             const float want = variant == 0 ? 1.0f : 1.0f / 3.0f;
             CHECK (std::abs (kt - want) < 0.01f, "migration v6->v7 (variante %d) : keyTrack %.3f (attendu %.3f)", variant, kt, want);
+        }
+
+        // migration v8 -> v9 : ancien emplacement (banque 4 = ENV 2, emplacement 1) -> emplacement a plat 1 avec sa source
+        {
+            auto vt = m.apvts.copyState();
+            auto addP = [&] (const char* id, float v) { juce::ValueTree p ("PARAM"); p.setProperty ("id", id, nullptr); p.setProperty ("value", v, nullptr); vt.appendChild (p, nullptr); };
+            addP ("mod4d1", (float) plexis::modDestOsc (0, 1)); addP ("mod4a1", -0.75f); addP ("mod2d3", (float) plexis::kModDestF1Cut); addP ("mod2a3", 0.5f);
+            vt.setProperty ("stateVersion", 8, nullptr);
+            juce::MemoryBlock mo; if (auto xe = vt.createXml()) juce::AudioProcessor::copyXmlToBinary (*xe, mo);
+            WolfyWaveProcessor q; q.setPlayConfigDetails (0, 2, 48000, 512); q.prepareToPlay (48000, 512);
+            q.setStateInformation (mo.getData(), (int) mo.getSize());
+            auto v = [&q] (const char* id) { return q.apvts.getRawParameterValue (id)->load(); };
+            CHECK (std::lround (v ("mS1")) == 1 && std::lround (v ("mD1")) == plexis::kModDestF1Cut && std::abs (v ("mA1") - 0.5f) < 1e-4f
+                   && std::lround (v ("mS2")) == 3 && std::lround (v ("mD2")) == plexis::modDestOsc (0, 1) && std::abs (v ("mA2") + 0.75f) < 1e-4f,
+                   "migration v8->v9 : emplacements recopies a plat avec leur source (mS1=%ld mS2=%ld)", std::lround (v ("mS1")), std::lround (v ("mS2")));
         }
     }
 

@@ -4,6 +4,7 @@
 //  Courbe théorique petit signal (voir dsp/FilterResponse.h) : sans DRIVE, sans modulation, sans FEEDBACK.
 // =============================================================================
 #pragma once
+#include <complex>
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PlexisLookAndFeel.h"
@@ -11,13 +12,13 @@
 
 struct FilterGraph : public juce::Component
 {
-    struct State
-    {
-        bool on1 = true, on2 = false, serial = true;
-        plexis::FilterType t1 = plexis::FilterType::LP24, t2 = plexis::FilterType::LP24;
-        float cut1 = 1000.0f, cut2 = 1000.0f, res1 = 0.0f, res2 = 0.0f, balance = 0.0f;
-    };
+    using State = plexis::FilterNet;
     std::function<State()> getState;
+    static juce::Colour colourOf (int f)
+    {
+        static const juce::uint32 c[] = { 0xff4aa3ff, 0xffffb347, 0xff6bd68a, 0xffe070d8 };
+        return juce::Colour (c[juce::jlimit (0, 3, f)]);
+    }
     static constexpr double kFs = 48000.0, kLoHz = 20.0, kHiHz = 20000.0, kDbLo = -60.0, kDbHi = 24.0;
 
     void paint (juce::Graphics& g) override
@@ -56,26 +57,31 @@ struct FilterGraph : public juce::Component
             }
             return p;
         };
-        auto single = [&] (bool on, plexis::FilterType t, float cut, float res)
-        { return [=] (double hz) { return on ? 20.0 * std::log10 (std::max (1.0e-6, std::abs (plexis::filterResponse (t, hz, cut, res, kFs)))) : 0.0; }; };
-        auto total = [&] (double hz)
-        { return plexis::filterChainDb (s.on1, s.t1, s.cut1, s.res1, s.on2, s.t2, s.cut2, s.res2, s.serial, s.balance, hz, kFs); };
-
-        // courbes individuelles (discrètes) puis courbe résultante (remplie)
-        if (s.on2)
+        // réponses propres de chaque filtre (toutes affichées ; atténuées si le filtre est éteint) et résultat du réseau
+        auto ownDb = [&] (int f) { return [=] (double hz)
         {
-            g.setColour (juce::Colour (0xff6fb7e8).withAlpha (0.35f)); g.strokePath (build (single (s.on1, s.t1, s.cut1, s.res1)), juce::PathStrokeType (1.2f));
-            g.setColour (juce::Colour (0xffe8b86f).withAlpha (0.45f)); g.strokePath (build (single (true, s.t2, s.cut2, s.res2)), juce::PathStrokeType (1.2f));
+            std::complex<double> own[plexis::kNumFilters];
+            plexis::filterNetResponse (s, hz, kFs, own);
+            return 20.0 * std::log10 (std::max (1.0e-6, std::abs (own[f])));
+        }; };
+        auto total = [&] (double hz) { return 20.0 * std::log10 (std::max (1.0e-6, std::abs (plexis::filterNetResponse (s, hz, kFs)))); };
+        for (int f = 0; f < plexis::kNumFilters; ++f)
+        {
+            g.setColour (colourOf (f).withAlpha (s.on[f] ? 0.85f : 0.28f));
+            g.strokePath (build (ownDb (f)), juce::PathStrokeType (s.on[f] ? 1.6f : 1.0f));
         }
         auto p = build (total);
         juce::Path fill (p); fill.lineTo (a.getRight(), a.getBottom()); fill.lineTo (a.getX(), a.getBottom()); fill.closeSubPath();
-        g.setColour (accent.withAlpha (0.12f)); g.fillPath (fill);
-        g.setColour (accent.withAlpha (0.28f)); g.strokePath (p, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (accentText); g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (accent.withAlpha (0.10f)); g.fillPath (fill);
+        g.setColour (accent.withAlpha (0.25f)); g.strokePath (p, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (juce::Colours::white); g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         // repères de coupure
-        auto mark = [&] (float cut, juce::Colour c) { g.setColour (c.withAlpha (0.55f)); const float x = xOf (cut); g.fillRect (x, a.getBottom() - 8.0f, 1.5f, 8.0f); };
-        if (s.on1) mark (s.cut1, juce::Colour (0xff6fb7e8));
-        if (s.on2) mark (s.cut2, juce::Colour (0xffe8b86f));
+        for (int f = 0; f < plexis::kNumFilters; ++f)
+        {
+            g.setColour (colourOf (f).withAlpha (s.on[f] ? 0.9f : 0.3f));
+            g.fillRect (xOf (s.cut[f]), a.getBottom() - 9.0f, 2.0f, 9.0f);
+            g.setFont (font (10.0f, true)); g.drawText (juce::String (f + 1), juce::Rectangle<float> (xOf (s.cut[f]) - 8, a.getBottom() - 22.0f, 16, 12), juce::Justification::centred);
+        }
         g.setColour (textDim); g.setFont (font (10.0f, true, 0.04f));
         g.drawText ("dB", juce::Rectangle<float> (r.getX() + 4, r.getY() + 2, 30, 12), juce::Justification::centredLeft);
     }

@@ -103,6 +103,7 @@ public:
 
     void setPitchBend (float bipolar) { mods.pitchBend = clampf (bipolar, -1.0f, 1.0f); }
     void setModWheel  (float unipolar) { mods.modWheel = clampf (unipolar, 0.0f, 1.0f); }
+    void setAftertouch (float unipolar) { mods.aftertouch = clampf (unipolar, 0.0f, 1.0f); }
 
     // ---- Rendu ---------------------------------------------------------------
     void render (float* outL, float* outR, int numSamples)

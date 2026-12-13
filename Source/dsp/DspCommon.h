@@ -20,6 +20,7 @@ constexpr double kPiD  = 3.14159265358979323846; // M_PI n'est pas standard (MSV
 // OSC 2 et OSC 3 = esclaves (SYNC, RING ; X-MOD sur OSC 2), OSC 4 = LO / KBD, source de modulation.
 // Les boucles de voix et le mélangeur sont indexés par oscillateur.
 constexpr int kNumOscillators = 4;
+constexpr int kNumFilters     = 4;
 constexpr int kMaxPolyphony   = 12;
 constexpr int kMaxUnison      = 7;
 

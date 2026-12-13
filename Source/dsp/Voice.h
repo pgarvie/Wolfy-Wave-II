@@ -35,6 +35,7 @@ struct GlobalMods
 {
     float pitchBend = 0.0f;   // -1..+1
     float modWheel  = 0.0f;   // 0..1
+    float aftertouch = 0.0f;  // 0..1
 };
 
 // Bruit rose (filtre à 7 pôles de Paul Kellet, version économique)
@@ -64,13 +65,13 @@ struct VoiceScratch
     // passe A
     double baseIncr[kNumOscillators][kBlock];
     float  vol[kNumOscillators][kBlock];
-    float  busShared[kBlock], factorShared[kBlock], modNoise[kBlock], fenv[kBlock], kbdOct[kBlock], kbdOct2[kBlock];
-    float  fb[kBlock], logCut[kBlock], res[kBlock], logCut2[kBlock], res2[kBlock], noiseGain[kBlock], noiseW1[kBlock], noiseW2[kBlock], mixVel[kBlock], gain[kBlock];
-    float  modCut[2][kBlock], modRes[2][kBlock];                 // matrice : octaves / unités de résonance, par filtre
+    float  busShared[kBlock], factorShared[kBlock], modNoise[kBlock], env[4][kBlock], kbdOct[kNumFilters][kBlock];
+    float  fb[kBlock], logCut[kNumFilters][kBlock], res[kNumFilters][kBlock], noiseGain[kBlock], noiseW1[kBlock], noiseW2[kBlock], mixVel[kBlock], gain[kBlock];
+    float  modCut[kNumFilters][kBlock], modRes[kNumFilters][kBlock];                 // matrice : octaves / unités de résonance, par filtre
     float  pmod[kNumOscillators][kMaxModTargets][kBlock];        // matrice : valeur effective du paramètre modulé
     // passe B
     double incr[kNumOscillators][kBlock], fac[kBlock], wrapFrac[kBlock];
-    float  out[kNumOscillators][kBlock], osc4Src[kBlock], sumL[kBlock], sumR[kBlock];
+    float  out[kNumOscillators][kBlock], osc4Src[kBlock], oscSumL[kNumOscillators][kBlock], oscSumR[kNumOscillators][kBlock];
     uint8_t wrap1[kBlock], syncIn[kBlock];
 };
 
@@ -87,7 +88,7 @@ public:
     {
         sampleRate = sr;
         rng = Rng (seed);
-        filterEnv.setSampleRate (sr);
+        filterEnv.setSampleRate (sr); for (auto& e : envX) e.setSampleRate (sr);
         loudEnv.setSampleRate (sr);
         env3.setSampleRate (sr);
         smoothCoef = onePoleCoef (0.008f, sr);
@@ -99,8 +100,8 @@ public:
 
     void reset()
     {
-        filterEnv.kill(); loudEnv.kill(); env3.kill();
-        filterL.reset(); filterR.reset(); filter2L.reset(); filter2R.reset();
+        filterEnv.kill(); loudEnv.kill(); env3.kill(); for (auto& e : envX) e.kill();
+        for (int f = 0; f < kNumFilters; ++f) { filtL[f].reset(); filtR[f].reset(); }
         note = -1; kbdNote = -1; gate = false;
         for (int u = 0; u < kMaxUnison; ++u)
             for (int o = 0; o < kNumOscillators; ++o) { driftRatio[u][o] = 1.0f; driftCurrent[u][o] = 0.0f; driftTarget[u][o] = 0.0f; }
@@ -149,7 +150,7 @@ public:
         if (instant) currentPitch = targetPitch;
         if (retrigger)
         {
-            loudEnv.noteOn (true); filterEnv.noteOn (true); env3.noteOn (true);
+            loudEnv.noteOn (true); filterEnv.noteOn (true); env3.noteOn (true); for (auto& e : envX) e.noteOn (true);
             sourcesNoteOn (velocity, targetPitch, false);
         }
     }
@@ -158,7 +159,7 @@ public:
     {
         gate = false;
         if (damping) { pendingCancel = true; return; }   // la note en attente n'aura jamais sonné : elle est annulée
-        loudEnv.noteOff(); filterEnv.noteOff(); env3.noteOff();
+        loudEnv.noteOff(); filterEnv.noteOff(); env3.noteOff(); for (auto& e : envX) e.noteOff();
         for (auto& row : osc) for (auto& o : row) o.noteOff();
     }
     void kill()    { reset(); }
@@ -179,16 +180,18 @@ private:
     {
         if (! isActive()) return;
 
-        AdsrSettings fe = p.filterEnv, le = p.loudEnv, e3 = p.env3;
+        AdsrSettings fe = p.filterEnv, le = p.loudEnv, e3 = p.env3, ex[2] = { p.envX[0], p.envX[1] };
         if (! p.releaseOn)
         {
             fe.release = std::min (fe.release, kQuickRelease);
             le.release = std::min (le.release, kQuickRelease);
             e3.release = std::min (e3.release, kQuickRelease);
+            for (auto& x : ex) x.release = std::min (x.release, kQuickRelease);
         }
         filterEnv.setSettings (fe);
         loudEnv.setSettings (le);
         env3.setSettings (e3);
+        for (int k = 0; k < 2; ++k) envX[k].setSettings (ex[k]);
 
         const int   U       = std::max (1, std::min (kMaxUnison, p.unisonVoices));
         const float uniNorm = 1.0f / std::sqrt ((float) U);
@@ -200,19 +203,17 @@ private:
         const float bendSemis     = gm.pitchBend * p.bendRange;
         const float tuneSemis     = p.masterTune * 0.01f;
         const float transSemis    = 12.0f * (float) std::max (-2, std::min (2, p.transpose));
-        const float kbdAmount     = clampf (p.keyTrack, 0.0f, 1.0f);
-        const float kbdAmount2    = clampf (p.keyTrack2, 0.0f, 1.0f);
-        const float contourOct    = 8.0f * p.contourAmount;
-        const float contourOct2   = 8.0f * p.contourAmount2;
-        const bool  f2On          = p.filter2On;
+        float kbdAmount[kNumFilters], contourOct[kNumFilters];
+        for (int f = 0; f < kNumFilters; ++f) { kbdAmount[f] = clampf (p.flt[f].keyTrack, 0.0f, 1.0f); contourOct[f] = 8.0f * p.flt[f].contour; }
         const bool  xmodOn        = p.xmod > 0.0005f;
         const float xmodDepth     = p.xmod * kXmodSpan;
 
         // grandeurs qui dépendent de la note / vélocité (recalculées si une note en attente démarre)
-        float filterVelGain = 1.0f, loudVelGain = 1.0f, mixVelGain = 1.0f, env3VelGain = 1.0f;
+        float filterVelGain = 1.0f, loudVelGain = 1.0f, mixVelGain = 1.0f, env3VelGain = 1.0f, envXVelGain[2] = { 1.0f, 1.0f };
         auto refreshVelocity = [&]
         {
             env3VelGain   = 1.0f - p.env3Vel   * (1.0f - velocity);
+            for (int k = 0; k < 2; ++k) envXVelGain[k] = 1.0f - p.envXVel[k] * (1.0f - velocity);
             filterVelGain = 1.0f - p.filterVel * (1.0f - velocity);
             loudVelGain   = 1.0f - p.loudVel   * (1.0f - velocity);
             mixVelGain    = 1.0f - p.velAmp    * (1.0f - velocity);
@@ -249,16 +250,20 @@ private:
 
         // ---- matrice de modulation : emplacements actifs (quantité mise à l'échelle de la destination) ----
         struct Act { int src; int dest; float amt; };
-        Act act[kNumModSources * kModSlotsStored]; int nAct = 0;
+        Act act[kNumModSlots]; int nAct = 0;
         bool destUsed[kNumModDest] = {};
-        for (int m = 0; m < kNumModSources; ++m)
-            for (int k = 0; k < kModSlotsStored; ++k)
-            {
-                const ModSlot& sl = p.mod.slot[m][k];
-                if (std::abs (sl.amount) < 1.0e-4f || ! modDestValid (sl.dest, types)) continue;
-                act[nAct++] = { m, sl.dest, clampf (sl.amount, -1.0f, 1.0f) * modDestSpan (sl.dest, types) };
-                destUsed[sl.dest] = true;
-            }
+        for (int k = 0; k < kNumModSlots; ++k)
+        {
+            const ModSlot& sl = p.mod.slot[k];
+            if (std::abs (sl.amount) < 1.0e-4f || sl.src < 0 || sl.src >= kNumModSources || ! modDestValid (sl.dest, types)) continue;
+            act[nAct++] = { sl.src, sl.dest, clampf (sl.amount, -1.0f, 1.0f) * modDestSpan (sl.dest, types) };
+            destUsed[sl.dest] = true;
+        }
+        // sources constantes sur le bloc (vélocité, aftertouch, molette, pitch bend, touche, macros)
+        float sv[kNumModSources] = {};
+        sv[kModSrcVelocity] = velocity; sv[kModSrcAftertouch] = gm.aftertouch; sv[kModSrcModWheel] = gm.modWheel; sv[kModSrcPitchBend] = gm.pitchBend;
+        sv[kModSrcKey] = clampf (((float) kbdNote - 60.0f) / 36.0f, -1.0f, 1.0f);
+        for (int k = 0; k < kNumMacros; ++k) sv[kModSrcMacro1 + k] = p.macro[k];
         // destinations dérivées
         bool pitchUsed[kNumOscillators], levelUsed[kNumOscillators], paramUsed[kNumOscillators][kMaxModTargets] = {};
         ModTargets mt[kNumOscillators];
@@ -269,8 +274,17 @@ private:
             levelUsed[o] = destUsed[modDestOsc (o, 1)];
             for (int k = 0; k < mt[o].n; ++k) paramUsed[o][k] = destUsed[modDestOsc (o, 2 + k)];
         }
-        const bool cutModOn[2] = { destUsed[kModDestF1Cut], destUsed[kModDestF2Cut] };
-        const bool resModOn[2] = { destUsed[kModDestF1Res], destUsed[kModDestF2Res] };
+        bool cutModOn[kNumFilters], resModOn[kNumFilters];
+        for (int f = 0; f < kNumFilters; ++f) { cutModOn[f] = destUsed[modDestFiltCut (f)]; resModOn[f] = destUsed[modDestFiltRes (f)]; }
+
+        // routage des filtres : oscillateurs reliés à aucun filtre (à sec), sorties finales
+        bool oscDry[kNumOscillators], noiseDry = true, leaf[kNumFilters];
+        for (int o = 0; o < kNumOscillators; ++o) { oscDry[o] = true; for (int f = 0; f < kNumFilters; ++f) if (p.flt[f].inOsc[o]) oscDry[o] = false; }
+        for (int f = 0; f < kNumFilters; ++f)
+        {
+            if (p.flt[f].inNoise) noiseDry = false;
+            leaf[f] = (f == kNumFilters - 1) || ! p.flt[f + 1].fromPrev;
+        }
 
         // ---- rapports d'unisson et panoramique (constants sur le bloc) --------
         float uniRatio[kMaxUnison], panL[kMaxUnison], panR[kMaxUnison];
@@ -285,10 +299,8 @@ private:
         }
 
         // ---- cibles de lissage ---------------------------------------------------
-        const float tgtLogCut = std::log2 (std::max (20.0f, p.cutoff));
-        const float tgtRes    = p.resonance;
-        const float tgtLogCut2 = std::log2 (std::max (20.0f, p.cutoff2));
-        const float tgtRes2    = p.resonance2;
+        float tgtLogCut[kNumFilters], tgtRes[kNumFilters];
+        for (int f = 0; f < kNumFilters; ++f) { tgtLogCut[f] = std::log2 (std::max (20.0f, p.flt[f].cutoff)); tgtRes[f] = p.flt[f].res; }
         float tgtVol[kNumOscillators];
         for (int o = 0; o < kNumOscillators; ++o) tgtVol[o] = p.osc[o].on ? p.osc[o].level * p.osc[o].level : 0.0f;
         const float tgtNoise = p.noiseOn ? p.noiseLevel * p.noiseLevel : 0.0f;
@@ -320,18 +332,16 @@ private:
             }
 
             // lissages
-            sLogCut += (tgtLogCut - sLogCut) * smoothCoef;
-            sRes    += (tgtRes - sRes) * smoothCoef;
+            for (int f = 0; f < kNumFilters; ++f)
+            {
+                sLogCut[f] += (tgtLogCut[f] - sLogCut[f]) * smoothCoef;
+                sRes[f]    += (tgtRes[f] - sRes[f]) * smoothCoef;
+                s.logCut[f][i] = sLogCut[f]; s.res[f][i] = sRes[f];
+            }
             for (int o = 0; o < kNumOscillators; ++o) { sVol[o] += (tgtVol[o] - sVol[o]) * smoothCoef; s.vol[o][i] = sVol[o]; }
             sNoise  += (tgtNoise - sNoise) * smoothCoef;
             sFb     += (tgtFb - sFb) * smoothCoef;
-            s.logCut[i] = sLogCut; s.res[i] = sRes; s.noiseGain[i] = sNoise; s.fb[i] = sFb;
-            if (f2On)
-            {
-                sLogCut2 += (tgtLogCut2 - sLogCut2) * smoothCoef;
-                sRes2    += (tgtRes2 - sRes2) * smoothCoef;
-                s.logCut2[i] = sLogCut2; s.res2[i] = sRes2;
-            }
+            s.noiseGain[i] = sNoise; s.fb[i] = sFb;
 
             currentPitch += (targetPitch - currentPitch) * glideCoef;
 
@@ -340,20 +350,22 @@ private:
             const float fenv   = filterEnv.process() * filterVelGain;
             const float lenv   = loudEnv.process();
             const float e3val  = env3.process() * env3VelGain;
+            const float e4val  = envX[0].process() * envXVelGain[0];
+            const float e5val  = envX[1].process() * envXVelGain[1];
             const float modNoise = rng.bipolar();
-            s.fenv[i] = fenv; s.modNoise[i] = modNoise;
+            s.env[0][i] = fenv; s.env[1][i] = e3val; s.env[2][i] = e4val; s.env[3][i] = e5val; s.modNoise[i] = modNoise;
 
             // ---- matrice de modulation : somme par destination ----
             float acc[kNumModDest];
             if (nAct > 0)
             {
                 for (int d = 0; d < kNumModDest; ++d) acc[d] = 0.0f;
-                const float sv[kNumModSources] = { lfoVal, lfo2Val, fenv, e3val };
+                sv[0] = lfoVal; sv[1] = lfo2Val; sv[2] = fenv; sv[3] = e3val; sv[4] = e4val; sv[5] = e5val;
                 for (int a = 0; a < nAct; ++a) acc[act[a].dest] += act[a].amt * sv[act[a].src];
-                for (int f = 0; f < 2; ++f)
+                for (int f = 0; f < kNumFilters; ++f)
                 {
-                    if (cutModOn[f]) s.modCut[f][i] = acc[f == 0 ? kModDestF1Cut : kModDestF2Cut];
-                    if (resModOn[f]) s.modRes[f][i] = acc[f == 0 ? kModDestF1Res : kModDestF2Res];
+                    if (cutModOn[f]) s.modCut[f][i] = acc[modDestFiltCut (f)];
+                    if (resModOn[f]) s.modRes[f][i] = acc[modDestFiltRes (f)];
                 }
                 for (int o = 0; o < kNumOscillators; ++o)
                 {
@@ -384,8 +396,7 @@ private:
                         s.baseIncr[o][i] *= (double) std::exp2 ((acc[kModDestPitch] + acc[modDestOsc (o, 0)]) * (1.0f / 12.0f));
 
             // suivi de clavier des filtres : suit la note jouée (transposition comprise)
-            s.kbdOct[i] = kbdAmount * ((float) kbdNote + transSemis - 60.0f) / 12.0f;
-            s.kbdOct2[i] = kbdAmount2 * ((float) kbdNote + transSemis - 60.0f) / 12.0f;
+            for (int f = 0; f < kNumFilters; ++f) s.kbdOct[f][i] = kbdAmount[f] * ((float) kbdNote + transSemis - 60.0f) / 12.0f;
 
             // bus de modulation partagé (source = LFO 1) et son effet sur la hauteur
             const float busShared = lerp (lfoVal, modNoise, p.modMix);
@@ -403,8 +414,7 @@ private:
         // =============== PASSE B : sources, par unisson, dans l'ordre de dépendance ===============
         if (n > 0)
         {
-            std::fill (s.sumL, s.sumL + n, 0.0f);
-            std::fill (s.sumR, s.sumR + n, 0.0f);
+            for (int o = 0; o < kNumOscillators; ++o) { std::fill (s.oscSumL[o], s.oscSumL[o] + n, 0.0f); std::fill (s.oscSumR[o], s.oscSumR[o] + n, 0.0f); }
 
             // rend la rangée o de l'unisson u ; maître = OSC 1 (bouclages dans wrap1 / wrapFrac), esclave = SYNC
             auto renderRow = [&] (int u, int o, bool master, bool slaveSync)
@@ -471,14 +481,12 @@ private:
                 // mélangeur des oscillateurs et panoramique d'unisson
                 for (int i = 0; i < n; ++i)
                 {
-                    float mixL = 0.0f, mixR = 0.0f;
                     for (int o = 0; o < kNumOscillators; ++o)
                     {
                         const float v = s.out[o][i] * s.vol[o][i];
-                        mixL += v * oscPanL[o]; mixR += v * oscPanR[o];
+                        s.oscSumL[o][i] += v * oscPanL[o] * panL[u];
+                        s.oscSumR[o][i] += v * oscPanR[o] * panR[u];
                     }
-                    s.sumL[i] += mixL * panL[u];
-                    s.sumR[i] += mixR * panR[u];
                 }
             }
         }
@@ -486,7 +494,10 @@ private:
         // =============== PASSE C : mélangeur, rétroaction, filtre, VCA ===============
         for (int i = 0; i < n; ++i)
         {
-            float sumL = s.sumL[i] * uniNorm, sumR = s.sumR[i] * uniNorm;
+            // entrées des filtres : oscillateurs (x niveau d'unisson, vélocité), bruit
+            float oL[kNumOscillators], oR[kNumOscillators];
+            for (int o = 0; o < kNumOscillators; ++o) { oL[o] = s.oscSumL[o][i] * uniNorm * s.mixVel[i]; oR[o] = s.oscSumR[o][i] * uniNorm * s.mixVel[i]; }
+            float nzL = 0.0f, nzR = 0.0f;
 
             // bruit stéréo : blanc (0) -> rose (1)
             if (s.noiseGain[i] > 1.0e-6f)
@@ -499,66 +510,63 @@ private:
                     nl = lerp (wl, pinkL.process (wl) * kPinkGain, p.noiseColor);
                     nr = lerp (wr, pinkR.process (wr) * kPinkGain, p.noiseColor);
                 }
-                sumL += nl * s.noiseGain[i] * kNoiseGain;
-                sumR += nr * s.noiseGain[i] * kNoiseGain;
+                nzL = nl * s.noiseGain[i] * kNoiseGain * s.mixVel[i];
+                nzR = nr * s.noiseGain[i] * kNoiseGain * s.mixVel[i];
             }
 
-            // vélocité -> niveau du mélangeur (avant le filtre : plus de vélocité = plus de saturation)
-            sumL *= s.mixVel[i]; sumR *= s.mixVel[i];
-
             // FILTER FEEDBACK : sortie (après VCA) -> entrée du filtre 1, passe-haut 10 Hz + saturation douce
+            float fbL = 0.0f, fbR = 0.0f;
             if (s.fb[i] > 1.0e-5f)
             {
                 const float hl = lastOutL - fbXL + fbHpCoef * fbYL; fbXL = lastOutL; fbYL = hl;
                 const float hr = lastOutR - fbXR + fbHpCoef * fbYR; fbXR = lastOutR; fbYR = hr;
-                sumL += fastTanh (hl) * s.fb[i];
-                sumR += fastTanh (hr) * s.fb[i];
+                fbL = fastTanh (hl) * s.fb[i];
+                fbR = fastTanh (hr) * s.fb[i];
             }
             else { fbXL = fbYL = fbXR = fbYR = 0.0f; }
 
-            // voyant OVERLOAD : crête du mélangeur avant le filtre
-            mixPeak = std::max (mixPeak, std::max (std::abs (sumL), std::abs (sumR)));
+            // voyant OVERLOAD : crête du mélangeur (tout le signal avant les filtres)
+            {
+                float tl = nzL + fbL, tr = nzR + fbR;
+                for (int o = 0; o < kNumOscillators; ++o) { tl += oL[o]; tr += oR[o]; }
+                mixPeak = std::max (mixPeak, std::max (std::abs (tl), std::abs (tr)));
+            }
 
-            // filtre 1 : coupure = réglage + contour + (bus de modulation) + suivi de clavier + matrice
+            // signal à sec (oscillateurs / bruit reliés à aucun filtre)
+            float yl = 0.0f, yr = 0.0f;
+            for (int o = 0; o < kNumOscillators; ++o) if (oscDry[o]) { yl += oL[o]; yr += oR[o]; }
+            if (noiseDry) { yl += nzL; yr += nzR; }
+
+            // bus de modulation -> coupure des filtres
             float busFilter = 0.0f;
             if (filterModOn)
             {
                 const float busVal = p.osc4Ctrl ? lerp (s.osc4Src[i], s.modNoise[i], p.modMix) : s.busShared[i];
                 busFilter = busVal * filterDepth;
             }
-            float cutOct1 = s.logCut[i] + s.fenv[i] * contourOct + busFilter + s.kbdOct[i];
-            if (cutModOn[0]) cutOct1 += s.modCut[0][i];
-            const float cutHz = std::exp2 (clampf (cutOct1, 3.3f, 14.6f));
-            const float res1 = resModOn[0] ? clampf (s.res[i] + s.modRes[0][i], 0.0f, 1.0f) : s.res[i];
-            float yl = sumL, yr = sumR;
-            if (p.filter1On)
-            {
-                yl = filterL.process (p.filterType, filterDrive (sumL, p.drive1), cutHz, res1, sampleRate);
-                yr = filterR.process (p.filterType, filterDrive (sumR, p.drive1), cutHz, res1, sampleRate);
-            }
 
-            if (f2On)
+            // les 4 filtres : entrées choisies, série éventuelle depuis le filtre précédent
+            float prevL = 0.0f, prevR = 0.0f;
+            for (int f = 0; f < kNumFilters; ++f)
             {
-                float cutOct2 = s.logCut2[i] + s.fenv[i] * contourOct2 + busFilter + s.kbdOct2[i];
-                if (cutModOn[1]) cutOct2 += s.modCut[1][i];
-                const float cutHz2 = std::exp2 (clampf (cutOct2, 3.3f, 14.6f));
-                const float res2v = resModOn[1] ? clampf (s.res2[i] + s.modRes[1][i], 0.0f, 1.0f) : s.res2[i];
-                if (p.filterSerial)
+                const auto& fs = p.flt[f];
+                float inL = 0.0f, inR = 0.0f;
+                for (int o = 0; o < kNumOscillators; ++o) if (fs.inOsc[o]) { inL += oL[o]; inR += oR[o]; }
+                if (fs.inNoise) { inL += nzL; inR += nzR; }
+                if (f == 0) { inL += fbL; inR += fbR; }
+                if (f > 0 && fs.fromPrev) { inL += prevL; inR += prevR; }
+                float outFL = inL, outFR = inR;
+                if (fs.on)
                 {
-                    yl = filter2L.process (p.filter2Type, filterDrive (yl, p.drive2), cutHz2, res2v, sampleRate);
-                    yr = filter2R.process (p.filter2Type, filterDrive (yr, p.drive2), cutHz2, res2v, sampleRate);
+                    float cutOct = s.logCut[f][i] + s.env[fs.envSrc][i] * contourOct[f] + busFilter + s.kbdOct[f][i];
+                    if (cutModOn[f]) cutOct += s.modCut[f][i];
+                    const float cutHz = std::exp2 (clampf (cutOct, 3.3f, 14.6f));
+                    const float rs = resModOn[f] ? clampf (s.res[f][i] + s.modRes[f][i], 0.0f, 1.0f) : s.res[f][i];
+                    outFL = filtL[f].process (fs.type, filterDrive (inL, fs.drive), cutHz, rs, sampleRate);
+                    outFR = filtR[f].process (fs.type, filterDrive (inR, fs.drive), cutHz, rs, sampleRate);
                 }
-                else
-                {
-                    const float zl = filter2L.process (p.filter2Type, filterDrive (sumL, p.drive2), cutHz2, res2v, sampleRate);
-                    const float zr = filter2R.process (p.filter2Type, filterDrive (sumR, p.drive2), cutHz2, res2v, sampleRate);
-                    if (std::abs (p.balance) < 1.0e-6f) { yl = 0.5f * (yl + zl); yr = 0.5f * (yr + zr); }
-                    else
-                    {
-                        const float t = 0.5f + 0.5f * clampf (p.balance, -1.0f, 1.0f);      // BALANCE F1/F2
-                        yl = (1.0f - t) * yl + t * zl; yr = (1.0f - t) * yr + t * zr;
-                    }
-                }
+                prevL = outFL; prevR = outFR;
+                if (leaf[f]) { yl += outFL * fs.level; yr += outFR * fs.level; }
             }
 
             lastOutL = yl * s.gain[i];
@@ -597,12 +605,11 @@ private:
                     osc[u][o].noteOn ({ vel, (float) midiNote, p.osc[o].rndPhase ? ph : 0.0, true });
                 }
                 }
-            filterL.reset(); filterR.reset(); filter2L.reset(); filter2R.reset();
-            sLogCut2 = std::log2 (std::max (20.0f, p.cutoff2)); sRes2 = p.resonance2;
+            for (int f = 0; f < kNumFilters; ++f) { filtL[f].reset(); filtR[f].reset(); }
         }
         else sourcesNoteOn (vel, (float) midiNote, false);   // redéclenchement : la phase est conservée
 
-        if (fresh) { loudEnv.kill(); filterEnv.kill(); env3.kill(); }   // après AUTO DAMP : la nouvelle note part de zéro
+        if (fresh) { loudEnv.kill(); filterEnv.kill(); env3.kill(); for (auto& e : envX) e.kill(); }   // après AUTO DAMP : la nouvelle note part de zéro
 
         if (retrigger || ! wasActive)
         {
@@ -612,18 +619,16 @@ private:
         loudEnv.noteOn (retrigger);
         filterEnv.noteOn (retrigger);
         env3.noteOn (retrigger);
+        for (auto& e : envX) e.noteOn (retrigger);
 
         if (! primed) { primeSmoothers (p); primed = true; }
     }
 
     void primeSmoothers (const SynthParams& p)
     {
-        sLogCut = std::log2 (std::max (20.0f, p.cutoff));
-        sRes = p.resonance;
+        for (int f = 0; f < kNumFilters; ++f) { sLogCut[f] = std::log2 (std::max (20.0f, p.flt[f].cutoff)); sRes[f] = p.flt[f].res; }
         for (int o = 0; o < kNumOscillators; ++o) sVol[o] = p.osc[o].on ? p.osc[o].level * p.osc[o].level : 0.0f;
         sNoise = p.noiseOn ? p.noiseLevel * p.noiseLevel : 0.0f;
-        sLogCut2 = std::log2 (std::max (20.0f, p.cutoff2));
-        sRes2 = p.resonance2;
         sFb = 1.2f * p.feedback * p.feedback;
     }
 
@@ -659,14 +664,14 @@ private:
     float driftRatio[kMaxUnison][kNumOscillators] {}, driftCurrent[kMaxUnison][kNumOscillators] {}, driftTarget[kMaxUnison][kNumOscillators] {};
     int driftCounter = 0;
 
-    VoiceFilter filterL, filterR, filter2L, filter2R;
-    Envelope filterEnv, loudEnv, env3;
+    VoiceFilter filtL[kNumFilters], filtR[kNumFilters];
+    Envelope filterEnv, loudEnv, env3, envX[2];
     Lfo lfo, lfo2;
     PinkFilter pinkL, pinkR;
     float mixPeak = 0.0f;
     float lastOutL = 0.0f, lastOutR = 0.0f, fbXL = 0.0f, fbYL = 0.0f, fbXR = 0.0f, fbYR = 0.0f, fbHpCoef = 0.9993f, sFb = 0.0f;
 
-    float smoothCoef = 0.01f, sLogCut = 13.0f, sRes = 0.0f, sLogCut2 = 13.0f, sRes2 = 0.0f, sVol[kNumOscillators] {}, sNoise = 0.0f;
+    float smoothCoef = 0.01f, sLogCut[kNumFilters] = { 13.0f, 13.0f, 13.0f, 13.0f }, sRes[kNumFilters] = {}, sVol[kNumOscillators] {}, sNoise = 0.0f;
     bool primed = false;
 };
 } // namespace plexis
