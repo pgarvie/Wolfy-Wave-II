@@ -27,6 +27,9 @@ struct EnvView : public juce::Component
         return h;
     }
 
+    // Appelé par la minuterie : ne repeint (et ne ressimule l'enveloppe) que si un paramètre a changé
+    void refresh() { const size_t h = signature(); if (h != shownSig) { shownSig = h; repaint(); } }
+
     void paint (juce::Graphics& g) override
     {
         using namespace PlexisTheme;
@@ -80,4 +83,5 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
     const char* ids[7];
     juce::Colour colour;
+    size_t shownSig = 0;
 };

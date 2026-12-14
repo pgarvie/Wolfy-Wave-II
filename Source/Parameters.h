@@ -45,6 +45,9 @@ namespace ParamID
     inline constexpr const char* xmod = "xmod";
     // LFO 2 (livraison D : LFO général, la PWM passe par la matrice)
     inline constexpr const char* lfo2Wave = "lfo2Wave", *lfo2Sync = "lfo2Sync", *lfo2Rate = "lfo2Rate", *lfo2Delay = "lfo2Delay";
+    // LFO 3 et LFO 4 (livraison v0.9.5)
+    inline constexpr const char* lfo3Wave = "lfo3Wave", *lfo3Sync = "lfo3Sync", *lfo3Rate = "lfo3Rate", *lfo3Delay = "lfo3Delay";
+    inline constexpr const char* lfo4Wave = "lfo4Wave", *lfo4Sync = "lfo4Sync", *lfo4Rate = "lfo4Rate", *lfo4Delay = "lfo4Delay";
     // FILTRE 2 + routage (livraison D)
     inline constexpr const char* filter2On = "filter2On", *filter2Type = "filter2Type", *cutoff2 = "cutoff2",
                                  *emphasis2 = "emphasis2", *contourAmt2 = "contourAmt2";
@@ -73,7 +76,7 @@ namespace ParamID
 namespace ParamChoices
 {
     inline const juce::StringArray ranges     { "LO", "32'", "16'", "8'", "4'", "2'" };
-    inline const juce::StringArray waves      { "Triangle", "Tri-Saw", "Saw", "Square", "Wide Pulse", "Narrow Pulse" };
+    inline const juce::StringArray waves      { "Triangle", "Tri-Saw", "Saw", "Square", "Wide Pulse", "Narrow Pulse", "White Noise", "Pink Noise", "Red Noise", "Violet Noise" };
     inline const juce::StringArray filterType { "LP 24 (Ladder)", "LP 12", "Band-pass", "HP 12" };
     inline const juce::StringArray lfoWaves   { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "S&H", "Random" };
     inline const juce::StringArray lfoSync    { "Off", "4/1", "2/1", "1/1", "1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32" };

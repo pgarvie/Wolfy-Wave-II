@@ -12,26 +12,13 @@
 #include "gui/ModPanel.h"
 #include "gui/FilterGraph.h"
 #include "gui/EnvView.h"
+#include "gui/PresetBrowser.h"
 
 using namespace PlexisTheme;
 
 namespace
 {
     // Liste des présets (page PRESETS)
-    struct PresetListModel : public juce::ListBoxModel
-    {
-        explicit PresetListModel (WolfyWaveProcessor& p) : proc (p) {}
-        int getNumRows() override { return proc.getNumPrograms(); }
-        void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
-        {
-            if (selected) { g.setColour (accentDim.withAlpha (0.55f)); g.fillRect (0, 0, w, h - 1); g.setColour (accent); g.fillRect (0, 0, 3, h - 1); }
-            else if (row % 2 == 1) { g.setColour (juce::Colours::white.withAlpha (0.025f)); g.fillRect (0, 0, w, h - 1); }
-            g.setColour (selected ? juce::Colours::white : PlexisTheme::text); g.setFont (font (15.0f, selected));
-            g.drawText (juce::String (row + 1).paddedLeft ('0', 2) + "    " + proc.getProgramName (row), 16, 0, w - 24, h, juce::Justification::centredLeft);
-        }
-        void listBoxItemClicked (int row, const juce::MouseEvent&) override { if (row != proc.getCurrentProgram()) proc.setCurrentProgram (row); }
-        WolfyWaveProcessor& proc;
-    };
 }
 
 struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
@@ -47,7 +34,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     // déplacement des anciens panneaux (filtre, enveloppes, LFO, effets) vers la page EDITOR
 
     explicit Content (WolfyWaveProcessor& p)
-        : proc (p), presetModel (p), keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
+        : proc (p), presetBrowser (p), keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
     {
         setLookAndFeel (&lnf);
         auto& s = proc.apvts;
@@ -133,8 +120,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         velAmp    = &make<Knob> (gOsc, s, ParamID::velAmp, u8 ("VEL\xe2\x86\x92" "AMP"));
         modMix    = &make<Knob> (gOsc, s, ParamID::modMix, "MOD MIX");
         noiseKnob = &make<Knob> (gOsc, s, ParamID::noiseLevel, "NOISE");
-        noiseOn   = &make<RockerSwitch> (gOsc, s, ParamID::noiseOn, "ON");
-        noiseColor = &make<NoiseColorStrip> (gOpt, s, ParamID::noiseColor);
+        noiseOn   = &make<RockerSwitch> (gOsc, s, ParamID::noiseOn);
         transpose = &make<LcdChoice> (gOsc, s, ParamID::transpose);
         bend      = &make<LcdChoice> (gOsc, s, ParamID::bendRange);
         autoDamp  = &make<LedToggle> (gOsc, s, ParamID::autoDamp, "AUTO DAMP");
@@ -163,15 +149,14 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         filterGraph.getState = [this] { return graphState(); };
         gFilt.push_back (&filterGraph); addAndMakeVisible (filterGraph);
 
-        // ---- ENVELOPES : AMP + ENV 1..4, côte à côte, avec courbes A / D / R --------------------------
-        const char* envIds[5][5] = { { ParamID::ldA, ParamID::ldD, ParamID::ldS, ParamID::ldR, ParamID::ldVel },
+        // ---- ENVELOPES : ENV 1 (AMP) à ENV 4, côte à côte, avec courbes A / D / R ----------------------
+        const char* envIds[4][5] = { { ParamID::ldA, ParamID::ldD, ParamID::ldS, ParamID::ldR, ParamID::ldVel },
                                      { ParamID::fltA, ParamID::fltD, ParamID::fltS, ParamID::fltR, ParamID::fltVel },
                                      { ParamID::e3A, ParamID::e3D, ParamID::e3S, ParamID::e3R, ParamID::e3Vel },
-                                     { envXId (0, 0), envXId (0, 1), envXId (0, 2), envXId (0, 3), envXId (0, 4) },
-                                     { envXId (1, 0), envXId (1, 1), envXId (1, 2), envXId (1, 3), envXId (1, 4) } };
+                                     { envXId (0, 0), envXId (0, 1), envXId (0, 2), envXId (0, 3), envXId (0, 4) } };
         const char* names[] = { "ATK", "DEC", "SUS", "REL", "VEL" }, *cnames[] = { "A CURVE", "D CURVE", "R CURVE" };
-        const juce::Colour envCol[5] = { juce::Colour (0xff7fd1ff), juce::Colour (0xff4aa3ff), juce::Colour (0xffffb347), juce::Colour (0xff6bd68a), juce::Colour (0xffe070d8) };
-        for (int e = 0; e < 5; ++e)
+        const juce::Colour envCol[4] = { juce::Colour (0xff4aa3ff), juce::Colour (0xffffb347), juce::Colour (0xff6bd68a), juce::Colour (0xffe070d8) };
+        for (int e = 0; e < 4; ++e)
         {
             envView[e] = std::make_unique<EnvView> (s, envIds[e][0], envIds[e][1], envIds[e][2], envIds[e][3],
                                                     envCurveId (e, 0), envCurveId (e, 1), envCurveId (e, 2), envCol[e]);
@@ -180,10 +165,12 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
             for (int i = 0; i < 3; ++i) envCurve[e][i] = &make<Knob> (gEnv, s, envCurveId (e, i), cnames[i]);
         }
 
-        // ---- LFO 1 et LFO 2, côte à côte -------------------------------------------------------------
-        const char* lwIds[] = { ParamID::lfoWave, ParamID::lfo2Wave }, *lsIds[] = { ParamID::lfoSync, ParamID::lfo2Sync },
-                   *lrIds[] = { ParamID::lfoRate, ParamID::lfo2Rate }, *ldIds[] = { ParamID::lfoDelay, ParamID::lfo2Delay };
-        for (int l = 0; l < 2; ++l)
+        // ---- LFO 1 à LFO 4, côte à côte --------------------------------------------------------------
+        const char* lwIds[] = { ParamID::lfoWave, ParamID::lfo2Wave, ParamID::lfo3Wave, ParamID::lfo4Wave },
+                   *lsIds[] = { ParamID::lfoSync, ParamID::lfo2Sync, ParamID::lfo3Sync, ParamID::lfo4Sync },
+                   *lrIds[] = { ParamID::lfoRate, ParamID::lfo2Rate, ParamID::lfo3Rate, ParamID::lfo4Rate },
+                   *ldIds[] = { ParamID::lfoDelay, ParamID::lfo2Delay, ParamID::lfo3Delay, ParamID::lfo4Delay };
+        for (int l = 0; l < 4; ++l)
         {
             lfoWave[l]  = &make<IconSelector> (gLfo, s, lwIds[l], K::LfoWave);
             lfoSync[l]  = &make<LcdChoice> (gLfo, s, lsIds[l]);
@@ -219,12 +206,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         addAndMakeVisible (meterL); addAndMakeVisible (meterR);
 
         // ---- page PRESETS -----------------------------------------------------------
-        presetList.setModel (&presetModel);
-        presetList.setRowHeight (32);
-        presetList.setColour (juce::ListBox::backgroundColourId, lcdBg);
-        presetList.setColour (juce::ListBox::outlineColourId, panelEdge);
-        presetList.setOutlineThickness (1);
-        addAndMakeVisible (presetList);
+        addAndMakeVisible (presetBrowser);
 
         // ---- panneau de jeu ----------------------------------------------------
         glideOn   = &make<RockerSwitch> (s, ParamID::glideOn);
@@ -282,7 +264,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         startTimerHz (24);
     }
 
-    ~Content() override { presetList.setModel (nullptr); setLookAndFeel (nullptr); }
+    ~Content() override { setLookAndFeel (nullptr); }
 
     // création d'un contrôle ajouté à un groupe de page
     template <typename T, typename... Args>
@@ -305,8 +287,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         presetBox.clear (juce::dontSendNotification);
         for (int i = 0; i < proc.getNumPrograms(); ++i) presetBox.addItem (proc.getProgramName (i), i + 1);
         presetBox.setSelectedItemIndex (proc.getCurrentProgram(), juce::dontSendNotification);
-        presetList.selectRow (proc.getCurrentProgram(), false, false);
-        presetList.repaint();
+        presetBrowser.sync();
         lastProgram = proc.getCurrentProgram();
     }
 
@@ -378,7 +359,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         updateTabs();          // idem pour FILTER / ENV / LFO / FX
         const bool ed = mainTab == 1;
         subTabs.setVisible (ed);
-        presetList.setVisible (mainTab == 0);
+        presetBrowser.setVisible (mainTab == 0);
         for (auto* c : gOpt) c->setVisible (mainTab == 2);
         if (! (ed && subTab == 0)) hideAll (gOsc);
         if (! (ed && subTab == 0 && wtEdit >= 0)) hideAll (gOvr);
@@ -483,8 +464,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         volume->place (vx[0], 262, 46);   glide->place (vx[1], 262, 46);    tune->place (vx[2], 262, 46);
         detune->place (vx[0], 358, 46);   spread->place (vx[1], 358, 46);   drift->place (vx[2], 358, 46);
         velAmp->place (vx[0], 454, 46);   modMix->place (vx[1], 454, 46);   noiseKnob->place (vx[2], 454, 46);
-        noiseOn->setBounds (1442, 544, RockerSwitch::kW, RockerSwitch::kH + 18);
-        noiseColor->setBounds (40, 300, NoiseColorStrip::kBarW, 38);
+        noiseOn->setBounds (1442, 544, RockerSwitch::kW, RockerSwitch::kH);
         transpose->setBounds (1442, 608, 74, 23);  bend->setBounds (1534, 608, 74, 23);
         autoDamp->setBounds (1632, 612, 130, 15);
         oscMod->setBounds (1442, 670, 110, 15);  osc4Ctrl->setBounds (1580, 670, 130, 15);
@@ -499,32 +479,36 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
             const float cy = (float) y + 54.0f;
             fCut[f]->place (310, cy, 34, 64);  fRes[f]->place (378, cy, 34, 64);  fDrive[f]->place (446, cy, 34, 64);
             fKey[f]->place (514, cy, 34, 64);  fCont[f]->place (582, cy, 34, 64);
-            fEnv[f]->setBounds (630, y + 34, 80, 24);
+            fEnv[f]->setBounds (630, y + 34, 104, 24);
             fLevel[f]->place (758, cy, 34, 64);
             for (int o = 0; o < 5; ++o) fIn[f][o]->setBounds (830 + o * 84, y + 38, 78, 16);
             if (fPrev[f]) fPrev[f]->setBounds (1262, y + 38, 108, 16);
         }
 
-        // ---- MOD : ENVELOPES (5 boîtes), LFO, MACROS, MATRICE ----------------------------------------------
-        for (int e = 0; e < 5; ++e)
+        // ---- MOD : rangée 1 = 4 ENVELOPES, rangée 2 = 4 LFO, rangée 3 = MACROS (4 x 2) + MATRICE (2 colonnes x 8) --------
+        for (int e = 0; e < 4; ++e)
         {
-            const int x = 12 + e * 357;
-            envView[e]->setBounds (x + 10, 136, 328, 100);
-            for (int i = 0; i < 5; ++i) envKnob[e][i]->place ((float) x + 40.0f + 67.0f * (float) i, 272, 36, 60);
-            for (int i = 0; i < 3; ++i) envCurve[e][i]->place ((float) x + 74.0f + 100.0f * (float) i, 332, 30, 70);
+            const int x = 12 + e * 447;
+            envView[e]->setBounds (x + 10, 134, 415, 74);
+            for (int i = 0; i < 8; ++i)
+            {
+                Knob* k = i < 5 ? envKnob[e][i] : envCurve[e][i - 5];
+                k->place ((float) x + 36.0f + 52.0f * (float) i, 240, 30, 52);
+            }
         }
-        for (int l = 0; l < 2; ++l)
+        for (int l = 0; l < 4; ++l)
         {
-            const int x = 12 + l * 429;
-            lfoWave[l]->setBounds (x + 16, 452, 69, 41);
-            lfoSync[l]->setBounds (x + 16, 500, 74, 23);
-            lfoRate[l]->place ((float) x + 170.0f, 488, 40, 70);  lfoDelay[l]->place ((float) x + 270.0f, 488, 40, 70);
+            const int x = 12 + l * 447;
+            lfoWave[l]->setBounds (x + 14, 336, 66, 38);
+            lfoSync[l]->setBounds (x + 14, 380, 74, 22);
+            lfoRate[l]->place ((float) x + 190.0f, 360, 38, 70);  lfoDelay[l]->place ((float) x + 300.0f, 360, 38, 70);
         }
-        for (int m = 0; m < plexis::kNumMacros; ++m) macroKnob[m]->place (936.0f + 108.0f * (float) m, 488, 40, 70);
+        for (int m = 0; m < plexis::kNumMacros; ++m)
+            macroKnob[m]->place (72.0f + 100.0f * (float) (m % 4), m < 4 ? 500.0f : 610.0f, 40, 70);
         for (int k = 0; k < plexis::kNumModSlots; ++k)
         {
-            const int col = k / 4, row = k % 4, x = 24 + col * 440, y = 588 + row * 25;
-            mSrc[k]->setBounds (x, y, 100, 22);  mDest[k]->setBounds (x + 106, y, 192, 22);  mAmt[k]->setBounds (x + 304, y, 124, 22);
+            const int col = k / 8, row = k % 8, x = 456 + col * 664, y = 460 + row * 28;
+            mSrc[k]->setBounds (x, y, 130, 24);  mDest[k]->setBounds (x + 136, y, 330, 24);  mAmt[k]->setBounds (x + 472, y, 170, 24);
         }
 
         // ---- EFFECTS : une boîte par effet ------------------------------------------------------------
@@ -538,7 +522,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         limiter->setBounds (40, 156, 110, 15);  a440->setBounds (40, 190, 110, 15);
 
         // ---- page PRESETS ------------------------------------------------------------------------------
-        presetList.setBounds (12, kPageY, 720, kPageH);
+        presetBrowser.setBounds (12, kPageY, 1776, kPageH);
 
         // ---- panneau de jeu et clavier ---------------------------------------------------------------------
         glideOn->setBounds (35, 730, RockerSwitch::kW, RockerSwitch::kH);
@@ -628,7 +612,8 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         shownR = juce::jmax (toLevel (r), shownR * 0.82f);
         meterL.setLevel (shownL); meterR.setLevel (shownR);
 
-        if (proc.getCurrentProgram() != lastProgram) refreshPresetBox();
+        if (proc.getCurrentProgram() != lastProgram || proc.getNumPrograms() != presetBox.getNumItems()) refreshPresetBox();
+        if (mainTab == 0) presetBrowser.sync();
         pitchWheel->setValueFromHost (0.5f + 0.5f * proc.getShownPitchBend());
         modWheel->setValueFromHost (proc.getShownModWheel());
         updateEnabled();
@@ -639,7 +624,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
         for (int o = 0; o < 4; ++o) if (wave[o]->getIndex() != lastWave[o]) { lastWave[o] = wave[o]->getIndex(); repaint(); }
         { const size_t g = graphSignature(); if (g != lastGraphSig) { lastGraphSig = g; filterGraph.repaint(); } }
         { const size_t h = modSignature(); if (h != lastModSig) { lastModSig = h; repaint(); } }
-        for (auto& ev : envView) if (ev) { const size_t h = ev->signature(); (void) h; ev->repaint(); }
+        for (auto& ev : envView) if (ev) ev->refresh();
     }
 
     // ------------------------------------------------------------------------------
@@ -799,17 +784,21 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     // ---- page MOD (enveloppes + LFO) -----------------------------------------------------------------------
     void paintMod (juce::Graphics& g)
     {
-        const char* en[] = { "AMP", "ENV 1", "ENV 2", "ENV 3", "ENV 4" };
-        for (int e = 0; e < 5; ++e)
+        const char* en[] = { "ENV 1 (AMP)", "ENV 2", "ENV 3", "ENV 4" };
+        for (int e = 0; e < 4; ++e)
         {
-            drawPanel (g, { (float) (12 + e * 357), 106, 348, 300 }, en[e]);
-            text (g, e == 0 ? "VCA (fixe)" : "source de matrice", (float) (12 + e * 357 + 160), 112, 180, 16, 10.5f, textDim, juce::Justification::centredRight, false);
+            const float x = (float) (12 + e * 447);
+            drawPanel (g, { x, 106, 435, 190 }, en[e]);
+            text (g, e == 0 ? "VCA + source de matrice" : "source de matrice", x + 215, 112, 210, 16, 10.5f, textDim, juce::Justification::centredRight, false);
         }
-        drawPanel (g, { 12, 416, 420, 130 }, "LFO 1");
-        drawPanel (g, { 441, 416, 420, 130 }, "LFO 2");
-        drawPanel (g, { 870, 416, 918, 130 }, "MACROS");
-        for (int l = 0; l < 2; ++l) ctext (g, "SYNC", (float) (12 + l * 429 + 16 + 37), 527, 74, 12.0f, PlexisTheme::text);
-        drawPanel (g, { 12, 556, 1776, 140 }, "MODULATION MATRIX  (16 emplacements : source -> destination)");
+        for (int l = 0; l < 4; ++l)
+        {
+            const float x = (float) (12 + l * 447);
+            drawPanel (g, { x, 304, 435, 112 }, "LFO " + juce::String (l + 1));
+            text (g, "SYNC", x + 94, 383, 40, 16, 10.5f, textDim, juce::Justification::centredLeft);
+        }
+        drawPanel (g, { 12, 424, 432, 268 }, "MACROS");
+        drawPanel (g, { 450, 424, 1338, 268 }, "MODULATION MATRIX  (16 emplacements : source -> destination)");
     }
 
     // ---- page FX ---------------------------------------------------------------------------------------------------
@@ -820,20 +809,12 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     }
 
     // ---- page PRESETS -----------------------------------------------------------------------------------------------
-    void paintPresets (juce::Graphics& g)
-    {
-        drawPanel (g, { 744, (float) kPageY, 1044, 200 }, "PRESETS");
-        text (g, juce::String (proc.getNumPrograms()) + " presets d'usine", 764, kPageY + 40, 400, 20, 15.0f, PlexisTheme::text, juce::Justification::centredLeft);
-        text (g, "Cliquer sur un preset pour le charger. Navigateur par categories et etiquettes : livraison W2-4.",
-              764, kPageY + 70, 1000, 20, 12.0f, textDim, juce::Justification::centredLeft, false);
-    }
+    void paintPresets (juce::Graphics&) {}   // dessinée par PresetBrowser
 
     // ---- page OPTIONS ------------------------------------------------------------------------------------------------
     void paintOptions (juce::Graphics& g)
     {
         drawPanel (g, { 12, (float) kPageY, 500, 140 }, "OUTPUT");
-        drawPanel (g, { 12, (float) kPageY + 152, 500, 120 }, "NOISE");
-        text (g, "Type de bruit : blanc <-> rose", 190, 304, 300, 18, 12.0f, textDim, juce::Justification::centredLeft, false);
         text (g, "Limiteur de sortie", 164, 154, 300, 18, 12.0f, textDim, juce::Justification::centredLeft, false);
         text (g, "Tonalite de reference 440 Hz", 164, 188, 300, 18, 12.0f, textDim, juce::Justification::centredLeft, false);
     }
@@ -847,19 +828,18 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
 
     Knob *tune{}, *glide{}, *modMix{}, *volume{}, *xmod{}, *noiseKnob{}, *detune{}, *spread{}, *drift{}, *velAmp{},
          *distAmt{}, *distTone{}, *distLevel{}, *chRate{}, *chMix{};
-    Knob *range[4] {}, *freq[4] {}, *fine[4] {}, *pan[4] {}, *shape[4] {}, *level[4] {}, *envKnob[5][5] {}, *envCurve[5][3] {}, *macroKnob[8] {};
-    Knob *fCut[4] {}, *fRes[4] {}, *fDrive[4] {}, *fKey[4] {}, *fCont[4] {}, *fLevel[4] {}, *fbKnob{}, *lfoRate[2] {}, *lfoDelay[2] {};
-    IconSelector *wave[4] {}, *lfoWave[2] {};
+    Knob *range[4] {}, *freq[4] {}, *fine[4] {}, *pan[4] {}, *shape[4] {}, *level[4] {}, *envKnob[4][5] {}, *envCurve[4][3] {}, *macroKnob[8] {};
+    Knob *fCut[4] {}, *fRes[4] {}, *fDrive[4] {}, *fKey[4] {}, *fCont[4] {}, *fLevel[4] {}, *fbKnob{}, *lfoRate[4] {}, *lfoDelay[4] {};
+    IconSelector *wave[4] {}, *lfoWave[4] {};
     RockerSwitch *noiseOn{}, *distOn{}, *glideOn{}, *releaseOn{};
     LedToggle *onSw[4] {}, *rnd[4] {}, *oscMod{}, *osc4Ctrl{}, *sync2{}, *ring2{}, *sync3{}, *ring3{}, *lo4{}, *kbd4{},
               *filterMod{}, *legato{}, *autoDamp{}, *a440{}, *limiter{}, *fOn[4] {}, *fIn[4][5] {}, *fPrev[4] {};
-    LcdChoice *fType[4] {}, *fEnv[4] {}, *lfoSync[2] {}, *transpose{}, *bend{}, *polyphony{}, *unison{};
+    LcdChoice *fType[4] {}, *fEnv[4] {}, *lfoSync[4] {}, *transpose{}, *bend{}, *polyphony{}, *unison{};
     RadioGrid* voiceMode{};
     FilterGraph filterGraph;
     ChorusPad *chorus1{}, *chorus2{};
-    NoiseColorStrip* noiseColor{};
     TabBar mainTabs { juce::StringArray { "PRESETS", "EDITOR", "OPTIONS" } }, subTabs { juce::StringArray { "OSC", "FILTERS", "MOD", "FX" } };
-    std::unique_ptr<EnvView> envView[5];
+    std::unique_ptr<EnvView> envView[4];
     LcdChoice* mSrc[plexis::kNumModSlots] {};
     std::unique_ptr<ModDestButton> mDest[plexis::kNumModSlots];
     std::unique_ptr<AmountBar> mAmt[plexis::kNumModSlots];
@@ -880,8 +860,7 @@ struct WolfyWaveEditor::Content : public juce::Component, private juce::Timer
     int lastType[4] { -1, -1, -1, -1 }, lastTableIdx = -1, lastWave[4] { -1, -1, -1, -1 };
     float shownL = 0.0f, shownR = 0.0f;
 
-    PresetListModel presetModel;
-    juce::ListBox presetList { "presets", nullptr };
+    PresetBrowser presetBrowser;
     juce::ComboBox presetBox;
     ChevronButton prevBtn { true }, nextBtn { false };
     juce::MidiKeyboardComponent keyboard;

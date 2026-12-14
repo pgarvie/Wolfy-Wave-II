@@ -1,3 +1,28 @@
+# Wolfy Wave II — v1.0.0
+
+**Navigateur PRESETS** : catégories (Bass, Lead, Pad, Brass, Strings, Pluck, Keys, FX, Init, Other, USER), étiquettes d'ambiance cumulables (filtre ET), recherche par nom ;
+chacun des 25 presets d'usine a sa catégorie et ses étiquettes (`Source/PresetMeta.h`). **Presets utilisateur** : ENREGISTRER (nom, catégorie, étiquettes) / SUPPRIMER ;
+fichiers `.wwpreset` dans `<AppData>/PLEXIS Labs/WolfyWaveII/Presets` (Windows : `%APPDATA%\PLEXIS Labs\WolfyWaveII\Presets`). Les presets utilisateur apparaissent aussi dans le sélecteur du bandeau.
+**Isolation de Wolfy Wave I** : état APVTS `WolfyWaveIIState` (les états `WolfyWaveState` des versions 0.x se chargent encore), code plugin `WlW2`, identifiant `com.plexislabs.wolfywave2`, dossier utilisateur `WolfyWaveII`.
+Standalone : toujours OFF (`WOLFY_BUILD_STANDALONE`), à activer après validation du VST3 en DAW. Benchmark : `tools/bench_dsp.cpp`.
+
+---
+
+# Wolfy Wave II — v0.9.5 (CPU, page MOD finale, bruits VA)
+
+**CPU** (accord 8 voix + unison 7 + 4 wavetables avec WARP, `tools/bench_dsp.cpp`) : -33 % de temps de calcul moyen, pics réduits.
+- WARP : l'anti-repliement du moteur (déjà à 2×) n'évalue plus que 2 points sous ~770 Hz (4 au-dessus) ; contexte wavetable calculé une seule fois par bloc.
+- Coupures de filtre : coefficient `tan()` calculé tous les 8 échantillons internes et interpolé (écart mesuré -111 dB).
+- Interface : cascade 3D de la wavetable mise en cache (image) ; tracés d'enveloppe repeints seulement si un réglage change.
+- `ScopedNoDenormals` était déjà en place dans `processBlock`.
+
+**Enveloppes** : AMP fusionnée dans **ENV 1 (AMP)** (VCA + source de matrice) ; ENV 2 à ENV 4 libres (l'ancienne ENV 4 disparaît).
+Filtre 1 sur **ENV 2** par défaut. **MOD** : rangée 1 = 4 enveloppes, rangée 2 = **LFO 1 à 4**, rangée 3 = 8 macros (4×2) + matrice 2 colonnes × 8 lignes.
+**Bruits** White / Pink / Red / Violet dans les formes d'onde VA des 4 oscillateurs ; panneau NOISE retiré d'OPTIONS (le canal NOISE de VOICES reste, `noiseColor` conservé pour les presets).
+État **v10** (migration testée) : sources de matrice renumérotées, ENV AMT des filtres décalé d'un cran.
+
+---
+
 # Wolfy Wave II — v0.9.0 (livraison W2-3 : page MOD)
 
 **Page MOD** : 5 enveloppes côte à côte (AMP fixe + ENV 1–4), chacune avec son tracé (simulé avec la vraie enveloppe) et ses boutons

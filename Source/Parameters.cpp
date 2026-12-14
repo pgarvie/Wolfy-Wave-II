@@ -112,8 +112,8 @@ namespace
     const FltIds& fltIds() { static const FltIds ids; return ids; }
     struct EnvXIds
     {
-        char id[2][5][8];
-        EnvXIds() { const char* p[] = { "A", "D", "S", "R", "Vel" }; for (int e = 0; e < 2; ++e) for (int k = 0; k < 5; ++k) std::snprintf (id[e][k], 8, "x%d%s", e + 3, p[k]); }
+        char id[1][5][8];
+        EnvXIds() { const char* p[] = { "A", "D", "S", "R", "Vel" }; for (int e = 0; e < 1; ++e) for (int k = 0; k < 5; ++k) std::snprintf (id[e][k], 8, "x%d%s", e + 3, p[k]); }
     };
     const EnvXIds& envXIds() { static const EnvXIds ids; return ids; }
 }
@@ -213,6 +213,16 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     l.add (hertz  (ParamID::lfo2Rate, "LFO 2 Rate", 0.02f, 40.0f, 2.0f, 0.8f));
     l.add (seconds (ParamID::lfo2Delay, "LFO 2 Delay", 0.0f, 5.0f, 0.0f));
 
+    // ---- LFO 3 et LFO 4 (sources de la matrice) -----------------------------------
+    l.add (choice (ParamID::lfo3Wave, "LFO 3 Wave", C::lfoWaves, 0));
+    l.add (choice (ParamID::lfo3Sync, "LFO 3 Sync", C::lfoSync, 0));
+    l.add (hertz  (ParamID::lfo3Rate, "LFO 3 Rate", 0.02f, 40.0f, 2.0f, 0.5f));
+    l.add (seconds (ParamID::lfo3Delay, "LFO 3 Delay", 0.0f, 5.0f, 0.0f));
+    l.add (choice (ParamID::lfo4Wave, "LFO 4 Wave", C::lfoWaves, 0));
+    l.add (choice (ParamID::lfo4Sync, "LFO 4 Sync", C::lfoSync, 0));
+    l.add (hertz  (ParamID::lfo4Rate, "LFO 4 Rate", 0.02f, 40.0f, 2.0f, 2.0f));
+    l.add (seconds (ParamID::lfo4Delay, "LFO 4 Delay", 0.0f, 5.0f, 0.0f));
+
     // ---- MIXER ---------------------------------------------------------------
     l.add (pct (ParamID::noiseLevel, "Noise Volume", 0.18f));
     l.add (toggle (ParamID::noiseOn, "Noise On", false));
@@ -234,16 +244,16 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     l.add (pct (ParamID::keyTrack, "Filter 1 Key Track", 1.0f / 3.0f));
     l.add (pct (ParamID::fbLevel, "Filter Feedback", 0.0f));
     l.add (toggle (ParamID::filterMod, "Filter Mod", false));
-    l.add (seconds (ParamID::fltA, "Filter Attack",  0.0005f, 10.0f, 0.004f));
-    l.add (seconds (ParamID::fltD, "Filter Decay",   0.001f,  10.0f, 0.35f));
-    l.add (pct     (ParamID::fltS, "Filter Sustain", 0.33f));
-    l.add (seconds (ParamID::fltR, "Filter Release", 0.001f,  10.0f, 0.15f));
-    l.add (pct     (ParamID::fltVel, "Filter Velocity", 0.22f));
-    l.add (seconds (ParamID::ldA, "Loudness Attack",  0.0005f, 10.0f, 0.003f));
-    l.add (seconds (ParamID::ldD, "Loudness Decay",   0.001f,  10.0f, 0.5f));
-    l.add (pct     (ParamID::ldS, "Loudness Sustain", 0.81f));
-    l.add (seconds (ParamID::ldR, "Loudness Release", 0.001f,  10.0f, 0.15f));
-    l.add (pct     (ParamID::ldVel, "Loudness Velocity", 0.35f));
+    l.add (seconds (ParamID::fltA, "Env 2 Attack",  0.0005f, 10.0f, 0.004f));
+    l.add (seconds (ParamID::fltD, "Env 2 Decay",   0.001f,  10.0f, 0.35f));
+    l.add (pct     (ParamID::fltS, "Env 2 Sustain", 0.33f));
+    l.add (seconds (ParamID::fltR, "Env 2 Release", 0.001f,  10.0f, 0.15f));
+    l.add (pct     (ParamID::fltVel, "Env 2 Velocity", 0.22f));
+    l.add (seconds (ParamID::ldA, "Env 1 (Amp) Attack",  0.0005f, 10.0f, 0.003f));
+    l.add (seconds (ParamID::ldD, "Env 1 (Amp) Decay",   0.001f,  10.0f, 0.5f));
+    l.add (pct     (ParamID::ldS, "Env 1 (Amp) Sustain", 0.81f));
+    l.add (seconds (ParamID::ldR, "Env 1 (Amp) Release", 0.001f,  10.0f, 0.15f));
+    l.add (pct     (ParamID::ldVel, "Env 1 (Amp) Velocity", 0.35f));
     l.add (toggle (ParamID::releaseOn, "Release On", true));
 
     // ---- FILTRES 1..4 : ON, type, réglages, entrées, série ----------------------------------------
@@ -266,7 +276,7 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
             l.add (pct (fltId (FltParam::Drive, f), (n + "Drive").toRawUTF8(), 0.0f));
         }
         l.add (pct (fltId (FltParam::Level, f), (n + "Level").toRawUTF8(), 1.0f));
-        l.add (choice (fltId (FltParam::EnvSrc, f), (n + "Env Source").toRawUTF8(), StringArray { "ENV 1", "ENV 2", "ENV 3", "ENV 4" }, f));
+        l.add (choice (fltId (FltParam::EnvSrc, f), (n + "Env Source").toRawUTF8(), StringArray { "ENV 1 (AMP)", "ENV 2", "ENV 3", "ENV 4" }, juce::jmin (f + 1, 3)));
         for (int o = 0; o < plexis::kNumOscillators; ++o)
             l.add (toggle (fltId ((FltParam) ((int) FltParam::InOsc1 + o), f), (n + "In Osc " + String (o + 1)).toRawUTF8(), f == 0));
         l.add (toggle (fltId (FltParam::InNoise, f), (n + "In Noise").toRawUTF8(), f == 0));
@@ -279,9 +289,9 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     l.add (pct     (ParamID::e3S, "Env 3 Sustain", 0.5f));
     l.add (seconds (ParamID::e3R, "Env 3 Release", 0.001f,  10.0f, 0.3f));
     l.add (pct     (ParamID::e3Vel, "Env 3 Velocity", 0.0f));
-    for (int e = 0; e < 2; ++e)
+    for (int e = 0; e < 1; ++e)
     {
-        const String n ("Env " + String (e + 3) + " ");
+        const String n ("Env " + String (e + 4) + " ");
         l.add (seconds (envXId (e, 0), (n + "Attack").toRawUTF8(),  0.0005f, 10.0f, 0.01f));
         l.add (seconds (envXId (e, 1), (n + "Decay").toRawUTF8(),   0.001f,  10.0f, 0.5f));
         l.add (pct     (envXId (e, 2), (n + "Sustain").toRawUTF8(), 0.5f));
@@ -312,8 +322,8 @@ AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                                               [] (float v, int) { return (v > 0.004f ? String ("+") : String()) + frNum (v * 100.0f, 0) + " %"; })));
         }
         for (int k = 0; k < plexis::kNumMacros; ++k) l.add (pct (macroId (k), ("Macro " + String (k + 1)).toRawUTF8(), 0.0f));
-        for (int e = 0; e < 5; ++e) for (int k = 0; k < 3; ++k)
-            l.add (std::make_unique<APF> (ParameterID { envCurveId (e, k), 1 }, (String (e == 0 ? "Amp" : "Env " + String (e)) + " Curve " + "ADR"[k]).toRawUTF8(),
+        for (int e = 0; e < 4; ++e) for (int k = 0; k < 3; ++k)
+            l.add (std::make_unique<APF> (ParameterID { envCurveId (e, k), 1 }, (String (e == 0 ? "Env 1 (Amp)" : "Env " + String (e + 1)) + " Curve " + "ADR"[k]).toRawUTF8(),
                                           NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f,
                                           AudioParameterFloatAttributes().withStringFromValueFunction (
                                               [] (float v, int) { return (v > 0.004f ? String ("+") : String()) + frNum (v * 100.0f, 0) + " %"; })));
@@ -366,7 +376,7 @@ const std::vector<const char*>& allParameterIds()
         osc1Freq, osc2Freq, osc3Freq, osc4Freq,
         oscPan[0], oscPan[1], oscPan[2], oscPan[3], oscFine[0], oscFine[1], oscFine[2], oscFine[3], oscRnd[0], oscRnd[1], oscRnd[2], oscRnd[3],
         sync2, ring2, sync3, ring3, osc4Lo, osc4Kbd,
-        xmod, lfo2Wave, lfo2Sync, lfo2Rate, lfo2Delay,
+        xmod, lfo2Wave, lfo2Sync, lfo2Rate, lfo2Delay, lfo3Wave, lfo3Sync, lfo3Rate, lfo3Delay, lfo4Wave, lfo4Sync, lfo4Rate, lfo4Delay,
         noiseLevel, noiseOn, noiseColor,
         fbLevel, filterMod,
         fltA, fltD, fltS, fltR, fltVel, ldA, ldD, ldS, ldR, ldVel, releaseOn,
@@ -379,14 +389,14 @@ const std::vector<const char*>& allParameterIds()
         auto v = ids;
         for (int k = 0; k < plexis::kNumModSlots; ++k) { v.push_back (modSrcId (k)); v.push_back (modDestId (k)); v.push_back (modAmountId (k)); }
         for (int k = 0; k < plexis::kNumMacros; ++k) v.push_back (macroId (k));
-        for (int e = 0; e < 5; ++e) for (int k = 0; k < 3; ++k) v.push_back (envCurveId (e, k));
+        for (int e = 0; e < 4; ++e) for (int k = 0; k < 3; ++k) v.push_back (envCurveId (e, k));
         for (int f = 0; f < plexis::kNumFilters; ++f) for (int k = 0; k < (int) FltParam::Count; ++k)
         {
             const auto kind = (FltParam) k;
             if (f < 2 && k < 7 && kind != FltParam::Type && kind != FltParam::On) { v.push_back (fltId (kind, f)); continue; }
             v.push_back (fltId (kind, f));
         }
-        for (int e = 0; e < 2; ++e) for (int k = 0; k < 5; ++k) v.push_back (envXId (e, k));
+        for (int e = 0; e < 1; ++e) for (int k = 0; k < 5; ++k) v.push_back (envXId (e, k));
         return v;
     }();
     return all;
@@ -460,6 +470,16 @@ void fillSynthParams (const ParamPointers& pp, plexis::SynthParams& sp, double b
     const int sync2Idx = i (ParamID::lfo2Sync);
     if (sync2Idx > 0 && bpm > 0.0) sp.lfo2RateHz = (float) ((bpm / 60.0) / ParamChoices::syncBeats (sync2Idx));
     else                           sp.lfo2RateHz = f (ParamID::lfo2Rate);
+    {
+        const char* w3[] = { ParamID::lfo3Wave, ParamID::lfo4Wave }, *sy[] = { ParamID::lfo3Sync, ParamID::lfo4Sync },
+                   *rt[] = { ParamID::lfo3Rate, ParamID::lfo4Rate }, *dl[] = { ParamID::lfo3Delay, ParamID::lfo4Delay };
+        for (int k = 0; k < 2; ++k)
+        {
+            sp.lfoXWave[k] = (LfoWave) i (w3[k]); sp.lfoXDelay[k] = f (dl[k]);
+            const int si = i (sy[k]);
+            sp.lfoXRateHz[k] = (si > 0 && bpm > 0.0) ? (float) ((bpm / 60.0) / ParamChoices::syncBeats (si)) : f (rt[k]);
+        }
+    }
 
     // MIXER (bruit, rétroaction)
     sp.noiseLevel = f (ParamID::noiseLevel); sp.noiseOn = b (ParamID::noiseOn); sp.noiseColor = f (ParamID::noiseColor);
@@ -487,7 +507,7 @@ void fillSynthParams (const ParamPointers& pp, plexis::SynthParams& sp, double b
     }
     sp.env3 = { f (ParamID::e3A), f (ParamID::e3D), f (ParamID::e3S), f (ParamID::e3R) };
     sp.env3Vel = f (ParamID::e3Vel);
-    for (int e = 0; e < 2; ++e)
+    for (int e = 0; e < 1; ++e)
     {
         sp.envX[e] = { f (envXId (e, 0)), f (envXId (e, 1)), f (envXId (e, 2)), f (envXId (e, 3)) };
         sp.envXVel[e] = f (envXId (e, 4));
@@ -502,8 +522,8 @@ void fillSynthParams (const ParamPointers& pp, plexis::SynthParams& sp, double b
     }
     for (int k = 0; k < kNumMacros; ++k) sp.macro[k] = f (macroId (k));
     {
-        AdsrSettings* envs[5] = { &sp.loudEnv, &sp.filterEnv, &sp.env3, &sp.envX[0], &sp.envX[1] };
-        for (int e = 0; e < 5; ++e) { envs[e]->curveA = f (envCurveId (e, 0)); envs[e]->curveD = f (envCurveId (e, 1)); envs[e]->curveR = f (envCurveId (e, 2)); }
+        AdsrSettings* envs[4] = { &sp.loudEnv, &sp.filterEnv, &sp.env3, &sp.envX[0] };
+        for (int e = 0; e < 4; ++e) { envs[e]->curveA = f (envCurveId (e, 0)); envs[e]->curveD = f (envCurveId (e, 1)); envs[e]->curveR = f (envCurveId (e, 2)); }
     }
 
     // VOICES

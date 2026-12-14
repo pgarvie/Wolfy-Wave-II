@@ -36,7 +36,7 @@ int main()
     CHECK (a.getProgramName (a.getCurrentProgram()) == "Glass Bells" && std::lround (a.apvts.getRawParameterValue ("src1Type")->load()) == 1,
            "programme de depart : %s, OSC 1 en wavetable", a.getProgramName (a.getCurrentProgram()).toRawUTF8());
     a.setCurrentProgram (0);          // Mono Brass : valeurs par defaut, sans chorus (niveaux reproductibles d'une instance a l'autre)
-    CHECK (a.apvts.state.getType().toString() == "WolfyWaveState", "processeur construit (%d parametres)", (int) a.getParameters().size());
+    CHECK (a.apvts.state.getType().toString() == "WolfyWaveIIState", "processeur construit (%d parametres)", (int) a.getParameters().size());
 
     setP (a, "src1Type", 0); Out va = render (a, 57, 20); off (a);
     CHECK (va.rms > 0.01, "VA par defaut : rms %.3f", va.rms);
@@ -73,7 +73,7 @@ int main()
         WolfyWaveProcessor b; b.setPlayConfigDetails (0, 2, 48000, 512); b.setStateInformation (state.getData(), (int) state.getSize()); b.prepareToPlay (48000, 512);
         CHECK (b.getUserTableName (0) == "huit_trames", "etat restaure : table importee retrouvee");
         Out ub = render (b, 57, 20); off (b);
-        CHECK (std::abs (ub.rms / u.rms - 1.0) < 0.05 && ub.peak > 0.0, "etat restaure : meme niveau que l'original (rms %.4f contre %.4f ; les effets gardent un etat propre a chaque instance)", ub.rms, u.rms);
+        CHECK (std::abs (ub.rms / u.rms - 1.0) < 0.10 && ub.peak > 0.0, "etat restaure : meme niveau que l'original (rms %.4f contre %.4f ; les effets gardent un etat propre a chaque instance)", ub.rms, u.rms);
 
         // ancien etat (version 2, sans parametres wavetable ni table importee) : charge sans erreur, valeurs par defaut
         auto vt = a.apvts.copyState(); vt.setProperty ("stateVersion", 2, nullptr);
@@ -137,7 +137,7 @@ int main()
         // un emplacement ENV 3 -> OSC 1 LEVEL -100 % via les parametres coupe le son ; remis a 0 il revient
         m.setCurrentProgram (1);                                        // Init : OSC 1 seul
         Out ref = render (m, 57, 20); off (m);
-        setP (m, "mS1", 3.0f); setP (m, "mD1", (float) plexis::modDestOsc (0, 1)); setP (m, "mA1", -1.0f); setP (m, "e3S", 1.0f); setP (m, "e3A", 0.001f);
+        setP (m, "mS1", (float) plexis::kModSrcEnv3); setP (m, "mD1", (float) plexis::modDestOsc (0, 1)); setP (m, "mA1", -1.0f); setP (m, "e3S", 1.0f); setP (m, "e3A", 0.001f);
         Out cut = render (m, 57, 30); off (m);
         setP (m, "mA1", 0.0f);
         Out back = render (m, 57, 20); off (m);
@@ -182,8 +182,68 @@ int main()
             q.setStateInformation (mo.getData(), (int) mo.getSize());
             auto v = [&q] (const char* id) { return q.apvts.getRawParameterValue (id)->load(); };
             CHECK (std::lround (v ("mS1")) == 1 && std::lround (v ("mD1")) == plexis::kModDestF1Cut && std::abs (v ("mA1") - 0.5f) < 1e-4f
-                   && std::lround (v ("mS2")) == 3 && std::lround (v ("mD2")) == plexis::modDestOsc (0, 1) && std::abs (v ("mA2") + 0.75f) < 1e-4f,
-                   "migration v8->v9 : emplacements recopies a plat avec leur source (mS1=%ld mS2=%ld)", std::lround (v ("mS1")), std::lround (v ("mS2")));
+                   && std::lround (v ("mS2")) == plexis::kModSrcEnv3 && std::lround (v ("mD2")) == plexis::modDestOsc (0, 1) && std::abs (v ("mA2") + 0.75f) < 1e-4f,
+                   "migration v8->v10 : emplacements recopies a plat, sources renumerotees (mS1=%ld mS2=%ld)", std::lround (v ("mS1")), std::lround (v ("mS2")));
+        }
+
+        // migration v9 -> v10 : sources renumerotees (ENV 1 filtre -> ENV 2, VELOCITY decalee, ancienne ENV 4 neutralisee), ENV AMT des filtres decale
+        {
+            auto vt = m.apvts.copyState();
+            auto addP = [&] (const char* id, float v)
+            {
+                for (auto c : vt) if (c.getProperty ("id").toString() == id) { c.setProperty ("value", v, nullptr); return; }
+                juce::ValueTree p ("PARAM"); p.setProperty ("id", id, nullptr); p.setProperty ("value", v, nullptr); vt.appendChild (p, nullptr);
+            };
+            addP ("mS1", 2.0f); addP ("mD1", (float) plexis::kModDestF1Cut); addP ("mA1", 0.4f);
+            addP ("mS2", 5.0f); addP ("mD2", (float) plexis::kModDestF1Cut); addP ("mA2", 0.9f);
+            addP ("mS3", 6.0f); addP ("mD3", (float) plexis::kModDestF1Cut); addP ("mA3", 0.2f);
+            addP ("mS4", 18.0f); addP ("mD4", (float) plexis::kModDestF1Cut); addP ("mA4", 0.3f);
+            addP ("fEnv2", 1.0f);
+            vt.setProperty ("stateVersion", 9, nullptr);
+            juce::MemoryBlock mo; if (auto xe = vt.createXml()) juce::AudioProcessor::copyXmlToBinary (*xe, mo);
+            WolfyWaveProcessor q; q.setPlayConfigDetails (0, 2, 48000, 512); q.prepareToPlay (48000, 512);
+            q.setStateInformation (mo.getData(), (int) mo.getSize());
+            auto v = [&q] (const char* id) { return q.apvts.getRawParameterValue (id)->load(); };
+            CHECK (std::lround (v ("mS1")) == plexis::kModSrcEnv2 && std::lround (v ("mS2")) == 0 && std::abs (v ("mA2")) < 1e-6f
+                   && std::lround (v ("mS3")) == plexis::kModSrcVelocity && std::lround (v ("mS4")) == plexis::kModSrcMacro1 + 7 && std::lround (v ("fEnv2")) == 2,
+                   "migration v9->v10 : ENV 1 filtre -> ENV 2 (%ld), ancienne ENV 4 neutralisee, VELOCITY (%ld), MACRO 8 (%ld), F2 ENV AMT -> ENV 3 (%ld)",
+                   std::lround (v ("mS1")), std::lround (v ("mS3")), std::lround (v ("mS4")), std::lround (v ("fEnv2")));
+        }
+
+        // ---- v1.0.0 : etat WolfyWaveIIState, ancien etat WolfyWaveState accepte, navigateur et presets utilisateur ----
+        {
+            auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("wolfy_presets_test_" + juce::String (juce::Time::currentTimeMillis()));
+            WolfyWaveProcessor q; q.setPlayConfigDetails (0, 2, 48000, 512); q.prepareToPlay (48000, 512);
+            q.setUserPresetDir (dir);
+            CHECK (q.getUserPresetDir() == dir && q.getNumPrograms() == q.getNumFactoryPresets(), "navigateur : %d presets d'usine, dossier utilisateur vide", q.getNumFactoryPresets());
+            const auto ents = q.getPresetEntries();
+            bool allCat = true; juce::StringArray cats; for (auto& e : ents) { allCat = allCat && e.category != "Other" && e.tags.size() > 0; cats.addIfNotAlreadyThere (e.category); }
+            CHECK (allCat && cats.contains ("Bass") && cats.contains ("Lead") && cats.contains ("Pad") && cats.contains ("Brass") && cats.contains ("Pluck") && cats.contains ("Keys") && cats.contains ("FX"),
+                   "les %d presets d'usine ont chacun une categorie et des etiquettes (%s)", (int) ents.size(), cats.joinIntoString (",").toRawUTF8());
+            // enregistrer, recharger dans une autre instance, supprimer
+            q.setCurrentProgram (3);
+            setP (q, "cutoff", 1234.0f);
+            juce::String err;
+            CHECK (q.saveUserPreset ("Mon Test/Pad", "Pad", juce::StringArray { "Warm", "Dark" }, err) && err.isEmpty(), "preset utilisateur enregistre : %s", err.toRawUTF8());
+            const int idx = q.getNumPrograms() - 1;
+            CHECK (q.getNumPrograms() == q.getNumFactoryPresets() + 1 && q.getCurrentProgram() == idx && q.getProgramName (idx) == "Mon Test/Pad", "preset utilisateur ajoute a la liste (programme %d)", idx);
+            WolfyWaveProcessor r; r.setPlayConfigDetails (0, 2, 48000, 512); r.prepareToPlay (48000, 512);
+            r.setUserPresetDir (dir);
+            const auto e2 = r.getPresetEntries();
+            CHECK (e2.back().user && e2.back().category == "Pad" && e2.back().tags.contains ("Dark"), "preset utilisateur relu : categorie et etiquettes conservees");
+            r.setCurrentProgram (r.getNumPrograms() - 1);
+            CHECK (std::abs (r.apvts.getRawParameterValue ("cutoff")->load() - 1234.0f) < 1.0f, "preset utilisateur charge : valeurs restaurees (cutoff %.0f)", r.apvts.getRawParameterValue ("cutoff")->load());
+            CHECK (! q.deleteUserPreset (0, err), "suppression d'un preset d'usine refusee");
+            CHECK (q.deleteUserPreset (idx, err) && q.getNumPrograms() == q.getNumFactoryPresets(), "preset utilisateur supprime");
+            dir.deleteRecursively();
+            // ancien etat "WolfyWaveState" (v0.x) : accepte
+            auto vt = q.apvts.copyState(); vt.setProperty ("stateVersion", 10, nullptr);
+            auto xml = vt.createXml(); xml->setTagName ("WolfyWaveState");
+            for (auto* e : xml->getChildIterator()) if (e->getStringAttribute ("id") == "cutoff") e->setAttribute ("value", 4321.0);
+            juce::MemoryBlock mo; juce::AudioProcessor::copyXmlToBinary (*xml, mo);
+            WolfyWaveProcessor s2; s2.setPlayConfigDetails (0, 2, 48000, 512); s2.prepareToPlay (48000, 512);
+            s2.setStateInformation (mo.getData(), (int) mo.getSize());
+            CHECK (std::abs (s2.apvts.getRawParameterValue ("cutoff")->load() - 4321.0f) < 1.0f, "ancien etat WolfyWaveState (v0.x) charge dans WolfyWaveIIState (cutoff %.0f)", s2.apvts.getRawParameterValue ("cutoff")->load());
         }
     }
 

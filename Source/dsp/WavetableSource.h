@@ -60,11 +60,25 @@ public:
         const int mode = std::max (0, std::min (kNumWarpModes - 1, (int) std::lround (io.paramConst[WavetableParam::WarpMode])));
         const bool correct = syncCorrection && ! ppg && tab != nullptr && io.syncIn != nullptr;
 
+        // POSITION, SMOOTH, PHASE et WARP AMT constants sur le bloc : le contexte est construit une seule fois
+        // (seul le niveau de mipmap suit l'incrément de phase, échantillon par échantillon)
+        const bool constCtx = io.params[WavetableParam::Position] == nullptr && io.params[WavetableParam::Smooth] == nullptr
+                           && io.params[WavetableParam::Phase] == nullptr && io.params[WavetableParam::WarpAmt] == nullptr;
+        Ctx c;
+        if (tab != nullptr && constCtx) c = makeCtx (*tab, io, 0, io.n > 0 ? io.incr[0] : 0.0, mode, ppg);
+
         for (int i = 0; i < io.n; ++i)
         {
             const double incr = io.incr[i];
-            Ctx c;
-            if (tab != nullptr) c = makeCtx (*tab, io, i, incr, mode, ppg);
+            if (tab != nullptr)
+            {
+                if (! constCtx) c = makeCtx (*tab, io, i, incr, mode, ppg);
+                else
+                {
+                    const int lv = WaveTable::levelForIncrement (incr * c.slope);
+                    if (lv != c.level) { c.level = lv; c.bind(); }
+                }
+            }
 
             float corrAfter = 0.0f;
             if (io.syncIn != nullptr && io.syncIn[i])
@@ -118,6 +132,14 @@ private:
         const WaveTable* tab = nullptr;
         int level = 0, f0 = 0, mode = 0; bool ppg = false;
         float amt = 0.0f, t = 0.0f; double phaseOff = 0.0;
+        double slope = 1.0, expo = 1.0;                    // pente de la déformation de phase ; exposant des modes BEND
+        const float* fA = nullptr; const float* fB = nullptr; int len = 2048;   // trames lues (niveau courant)
+        void bind()
+        {
+            len = kWtMipLen[level];
+            fA = tab->frame (level, f0 + (ppg ? (int) t : 0));
+            fB = (! ppg && t > 0.0f) ? tab->frame (level, f0 + 1) : nullptr;
+        }
     };
 
     static inline Ctx makeCtx (const WaveTable& tab, const SourceRenderIO& io, int i, double incr, int mode, bool ppg)
@@ -141,7 +163,9 @@ private:
             case kWarpPwm:                           slope = 0.5 / (0.5 - 0.45 * (double) c.amt); break;
             default: break;
         }
+        c.slope = slope; c.expo = 1.0 + 3.0 * (double) c.amt;
         c.level = WaveTable::levelForIncrement (incr * slope);
+        c.bind();
         return c;
     }
 
@@ -153,8 +177,8 @@ private:
         const double a = (double) c.amt;
         switch (c.mode)
         {
-            case kWarpBendPlus:  p = std::pow (ph, 1.0 + 3.0 * a); break;
-            case kWarpBendMinus: p = 1.0 - std::pow (1.0 - ph, 1.0 + 3.0 * a); break;
+            case kWarpBendPlus:  p = std::pow (ph, c.expo); break;
+            case kWarpBendMinus: p = 1.0 - std::pow (1.0 - ph, c.expo); break;
             case kWarpSync:      { const double x = ph * (1.0 + 7.0 * a); p = x - std::floor (x); break; }
             case kWarpPwm:
             {
@@ -171,13 +195,18 @@ private:
     }
 
     // Modes dont la déformation de phase a des coudes (pente discontinue) : BEND ±, PWM, MIRROR
+    static constexpr double kAaFourTapsAbove = 0.008;   // cycles / échantillon (96 kHz interne) : ~770 Hz
     static inline bool needsAA (int mode) { return mode == kWarpBendPlus || mode == kWarpBendMinus || mode == kWarpPwm || mode == kWarpMirror; }
 
     // Anti-repliement des coudes : moyenne de 4 évaluations réparties sur l'échantillon (filtre en boîte d'un
     // échantillon : zéros aux multiples de la fréquence d'échantillonnage, là où repliement des coudes tombe dans la bande audio)
     static inline float evalAA (const Ctx& c, double raw, double incr)
     {
+// Suréchantillonnage de l'anti-repliement adapté à la hauteur : le moteur tourne déjà à 2× ; en dessous de
+        // ~770 Hz, 2 évaluations suffisent (plancher de repliement mesuré à moins de 2 dB du rendu à 4 évaluations),
+        // au-dessus on garde les 4 évaluations d'origine.
         float s = eval (c, raw);
+        if (incr < kAaFourTapsAbove) return 0.5f * (s + eval (c, raw - 0.5 * incr));
         s += eval (c, raw - 0.25 * incr); s += eval (c, raw - 0.5 * incr); s += eval (c, raw - 0.75 * incr);
         return 0.25f * s;
     }
@@ -185,16 +214,16 @@ private:
     // Lecture de la trame (mélange entre trames, ou trame la plus proche + quantification en mode PPG)
     static inline float readMix (const Ctx& c, double p)
     {
-        const int len = kWtMipLen[c.level];
+        const int len = c.len;
         if (c.ppg)
         {
             const double held = std::floor (p * 128.0) * (1.0 / 128.0);
-            float y = read (c.tab->frame (c.level, c.f0 + (int) c.t), len, held);
+            float y = read (c.fA, len, held);
             y = std::floor (y * 128.0f + 0.5f) * (1.0f / 128.0f);                  // 8 bits
             return std::min (y, 127.0f / 128.0f);
         }
-        const float a = read (c.tab->frame (c.level, c.f0), len, p);
-        return (c.t <= 0.0f) ? a : lerp (a, read (c.tab->frame (c.level, c.f0 + 1), len, p), c.t);
+        const float a = read (c.fA, len, p);
+        return (c.fB == nullptr) ? a : lerp (a, read (c.fB, len, p), c.t);
     }
 
     double phase = 0.0;

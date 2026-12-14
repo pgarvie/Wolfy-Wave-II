@@ -8,14 +8,19 @@
 #include "dsp/SynthEngine.h"
 #include "dsp/wavetable/WavetableLibrary.h"
 #include "dsp/wavetable/WavImport.h"
+#include "PresetMeta.h"
 #include <mutex>
+#include <vector>
 
 // Version du format d'état sauvegardé (preset DAW). À incrémenter à chaque changement de schéma,
 // avec l'étape de migration correspondante dans migrateState (PluginProcessor.cpp).
 //   1 : M1 (hérité de Monty)    2 : M2 (type de source par rangée : srcNType)
 //   3 : livraison A (paramètres wavetable srcNTable / Position / Phase / Smooth / Character ; tables importées « userTableN »)
 //   4 : livraison C (WARP : srcNWarpMode / srcNWarpAmt)
-inline constexpr int kStateVersion = 9;
+inline constexpr int kStateVersion = 10;
+
+// Entrée du navigateur de presets (usine d'abord, puis presets utilisateur)
+struct PresetEntry { juce::String name, category; juce::StringArray tags; bool user = false; juce::File file; };
 
 class WolfyWaveProcessor : public juce::AudioProcessor, private juce::AudioProcessorValueTreeState::Listener
 {
@@ -47,6 +52,17 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    // ---- navigateur de presets : catégories, étiquettes, presets utilisateur (fichiers .wwpreset) ----------------
+    std::vector<PresetEntry> getPresetEntries() const;                 // copie (usine puis utilisateur)
+    int  getNumFactoryPresets() const;
+    static juce::File defaultUserPresetDir();                         // <AppData>/PLEXIS Labs/WolfyWaveII/Presets
+    juce::File getUserPresetDir() const { return userDir; }
+    void setUserPresetDir (const juce::File& d) { userDir = d; rescanUserPresets(); }
+    void rescanUserPresets();
+    // Enregistre l'état courant comme preset utilisateur (écrase un preset du même nom). Retourne false + message en cas d'échec.
+    bool saveUserPreset (const juce::String& name, const juce::String& category, const juce::StringArray& tags, juce::String& error);
+    bool deleteUserPreset (int program, juce::String& error);
+
     juce::AudioProcessorValueTreeState apvts;
     juce::MidiKeyboardState keyboardState;    // clavier visuel de l'éditeur
 
@@ -75,6 +91,12 @@ private:
     void syncTables();                                  // construit / publie les tables demandées (hors fil audio)
     void requestTablesFromParameters();
     void handleMidi (const juce::MidiMessage& m);
+    void loadStateTree (juce::ValueTree vt, bool keepProgram);
+    juce::ValueTree buildStateTree();
+    mutable std::mutex entriesMutex;
+    std::vector<PresetEntry> entries;
+    int numFactory = 0;
+    juce::File userDir;
 
     plexis::SynthEngine engine;
     plexis::SynthParams synthParams;

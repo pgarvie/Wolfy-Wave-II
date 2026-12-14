@@ -21,8 +21,17 @@ public:
     // cutoffHz : fréquence de coupure ; res : 0..1 (≈1 = auto-oscillation)
     inline float process (float x, float cutoffHz, float res, float sampleRate)
     {
-        const float fc = clampf (cutoffHz, 10.0f, 0.45f * sampleRate);
-        const float g  = std::tan (kPi * fc / sampleRate);
+        return processG (x, cutoffToG (cutoffHz, sampleRate), res);
+    }
+
+    // g = tan(pi fc / fs) : calculé au rythme de contrôle par la voix (interpolé entre deux points)
+    static inline float cutoffToG (float cutoffHz, float sampleRate)
+    {
+        return std::tan (kPi * clampf (cutoffHz, 10.0f, 0.45f * sampleRate) / sampleRate);
+    }
+
+    inline float processG (float x, float g, float res)
+    {
         const float G  = g / (1.0f + g);
         const float k  = 4.1f * res;                    // >4 => auto-oscillation
         const float oneMinusG = 1.0f - G;
@@ -52,6 +61,8 @@ private:
     float s[4] { 0, 0, 0, 0 };
 };
 
+struct LadderFilterG { static inline float of (float c, float sr) { return std::tan (kPi * clampf (c, 10.0f, 0.45f * sr) / sr); } };
+
 class SvFilter
 {
 public:
@@ -60,8 +71,11 @@ public:
     // Retourne LP, BP ou HP (mode 0, 1, 2)
     inline float process (float x, float cutoffHz, float res, float sampleRate, int mode)
     {
-        const float fc = clampf (cutoffHz, 10.0f, 0.45f * sampleRate);
-        const float g  = std::tan (kPi * fc / sampleRate);
+        return processG (x, LadderFilterG::of (cutoffHz, sampleRate), res, mode);
+    }
+
+    inline float processG (float x, float g, float res, int mode)
+    {
         const float kd = 2.0f - 1.97f * clampf (res, 0.0f, 1.0f); // amortissement
         const float a1 = 1.0f / (1.0f + g * (g + kd));
         const float a2 = g * a1;
@@ -95,6 +109,22 @@ class VoiceFilter
 {
 public:
     void reset() { ladder.reset(); svf.reset(); }
+    // Coefficient g = tan(pi fc / fs) pour la fréquence de coupure fc
+    static inline float coeff (float fc, float sr) { return LadderFilterG::of (fc, sr); }
+
+    // Version à coefficient précalculé (rythme de contrôle)
+    inline float processG (FilterType t, float x, float g, float res)
+    {
+        switch (t)
+        {
+            case FilterType::LP24: return ladder.processG (x, g, res);
+            case FilterType::LP12: return svf.processG (fastTanh (x * 0.8f) * 1.25f, g, res, 0);
+            case FilterType::BP:   return svf.processG (fastTanh (x * 0.8f) * 1.25f, g, res, 1);
+            case FilterType::HP12: return svf.processG (fastTanh (x * 0.8f) * 1.25f, g, res, 2);
+            default:               return x;
+        }
+    }
+
     inline float process (FilterType t, float x, float fc, float res, float sr)
     {
         switch (t)

@@ -68,8 +68,10 @@ namespace PresetBuild
     // Emplacement de matrice : source m (0..3), emplacement k (0..7), destination, quantité -1..+1
     inline Values mod (int m, int k, int dest, float amount)
     {
-        const int slot = k * 4 + m;          // emplacement à plat (m < 4, k < 4) ; la source garde son indice
-        return { { modSrcId (slot), (float) m }, { modDestId (slot), (float) dest }, { modAmountId (slot), amount } };
+        // m : 0 LFO 1, 1 LFO 2, 2 ENV 2 (contour de filtre, ex-« ENV 1 »), 3 ENV 3 (ex-« ENV 2 ») -> sources de la matrice v0.9.5
+        static constexpr int srcOf[4] = { D::kModSrcLfo1, D::kModSrcLfo2, D::kModSrcEnv2, D::kModSrcEnv3 };
+        const int slot = k * 4 + m;          // emplacement à plat (m < 4, k < 4)
+        return { { modSrcId (slot), (float) srcOf[m] }, { modDestId (slot), (float) dest }, { modAmountId (slot), amount } };
     }
     inline int dOsc (int osc1based, int k) { return D::modDestOsc (osc1based - 1, k); }   // k : 0 pitch, 1 level, 2.. paramètres
     // paramètres de modulation : VA -> SHAPE = 2 ; WT -> POSITION 2, WARP AMT 3, PHASE 4, SMOOTH 5

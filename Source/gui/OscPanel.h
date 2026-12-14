@@ -140,16 +140,30 @@ public:
                 fill.lineTo (ox + baseW, oy + amp + sy + 2.0f); fill.lineTo (ox, oy + amp + sy + 2.0f); fill.closeSubPath();
             };
 
-            g.saveState(); g.reduceClipRegion (plot.toNearestInt());
-            for (int k = kLines - 1; k >= 0; --k)                       // du fond vers l'avant
+            // cascade de fond (32 lignes) : mise en cache dans une image, reconstruite seulement si la table, le mode PPG,
+            // la taille ou l'échelle d'écran changent ; le glissement de POSITION ne redessine que la trame courante
+            const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+            const auto plotI = plot.toNearestInt();
+            if (! cache.isValid() || cacheTable != t || cachePpg != shown.ppg || cacheScale != scale || cache.getWidth() != juce::roundToInt ((float) plotI.getWidth() * scale)
+                || cache.getHeight() != juce::roundToInt ((float) plotI.getHeight() * scale))
             {
-                juce::Path line, fill;
-                buildLine ((float) k * (float) (plexis::kWtFrames - 1) / (float) (kLines - 1), k, line, fill);
-                g.setColour (panel.darker (0.4f)); g.fillPath (fill);
-                const float depth = 1.0f - (float) k / (float) (kLines - 1);
-                g.setColour (accent.withAlpha (0.22f + 0.5f * depth));
-                g.strokePath (line, juce::PathStrokeType (1.0f));
+                cache = juce::Image (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) plotI.getWidth() * scale)), juce::jmax (1, juce::roundToInt ((float) plotI.getHeight() * scale)), true);
+                cacheTable = t; cachePpg = shown.ppg; cacheScale = scale;
+                juce::Graphics ig (cache);
+                ig.addTransform (juce::AffineTransform::translation ((float) -plotI.getX(), (float) -plotI.getY()).scaled (scale));
+                ig.reduceClipRegion (plotI);
+                for (int k = kLines - 1; k >= 0; --k)                       // du fond vers l'avant
+                {
+                    juce::Path line, fill;
+                    buildLine ((float) k * (float) (plexis::kWtFrames - 1) / (float) (kLines - 1), k, line, fill);
+                    ig.setColour (panel.darker (0.4f)); ig.fillPath (fill);
+                    const float depth = 1.0f - (float) k / (float) (kLines - 1);
+                    ig.setColour (accent.withAlpha (0.22f + 0.5f * depth));
+                    ig.strokePath (line, juce::PathStrokeType (1.0f));
+                }
             }
+            g.saveState(); g.reduceClipRegion (plotI);
+            g.drawImage (cache, plotI.getX(), plotI.getY(), plotI.getWidth(), plotI.getHeight(), 0, 0, cache.getWidth(), cache.getHeight());
             // trame courante : mise en évidence (ligne placée à la profondeur de la position)
             const float frameF = juce::jlimit (0.0f, 1.0f, shown.position) * (float) (plexis::kWtFrames - 1);
             const float kPos = frameF * (float) (kLines - 1) / (float) (plexis::kWtFrames - 1);
@@ -178,5 +192,6 @@ public:
 private:
     float valueAt (int x) const { return juce::jlimit (0.0f, 1.0f, ((float) x - 10.0f) / juce::jmax (1.0f, (float) getWidth() - 20.0f)); }
     State shown;
+    juce::Image cache; const plexis::WaveTable* cacheTable = nullptr; bool cachePpg = false; float cacheScale = 0.0f;
     juce::String status; bool statusError = false, statusDirty = false; int statusTicks = 0;
 };

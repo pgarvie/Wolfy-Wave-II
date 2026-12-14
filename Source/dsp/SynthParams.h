@@ -55,7 +55,7 @@ struct SynthParams
     {
         flt[0].on = true; flt[0].inNoise = true;
         for (int o = 0; o < kNumOscillators; ++o) flt[0].inOsc[o] = true;
-        for (int f = 0; f < kNumFilters; ++f) { flt[f].envSrc = f; if (f > 0) flt[f].fromPrev = true; }
+        for (int f = 0; f < kNumFilters; ++f) { flt[f].envSrc = std::min (f + 1, 3); if (f > 0) flt[f].fromPrev = true; }   // F1 sur ENV 2 (ENV 1 = AMP)
     }
 
     OscSettings osc[kNumOscillators];
@@ -83,6 +83,10 @@ struct SynthParams
     LfoWave lfo2Wave   = LfoWave::Triangle;
     float   lfo2RateHz = 0.8f;             // fréquence effective (après synchro tempo)
     float   lfo2Delay  = 0.0f;
+    // LFO 3 et LFO 4 : sources de la matrice
+    LfoWave lfoXWave[2]   = { LfoWave::Triangle, LfoWave::Triangle };
+    float   lfoXRateHz[2] = { 0.5f, 2.0f };
+    float   lfoXDelay[2]  = { 0.0f, 0.0f };
 
     // ---- MIXER ---------------------------------------------------------------
     float noiseLevel  = 0.0f;              // 0..1
@@ -112,15 +116,16 @@ struct SynthParams
     FilterSettings flt[kNumFilters];
     float      feedback      = 0.0f;       // FILTER FEEDBACK 0..1 : sortie (après VCA) -> entrée du filtre 1
     bool       filterMod     = false;      // le bus de modulation attaque la coupure des filtres
-    AdsrSettings filterEnv, loudEnv;       // ENV 1 (ex-« ENV 2 » : contour de filtre) / AMP (enveloppe de volume, fixe)
+    // Les 4 enveloppes : ENV 1 (AMP) = loudEnv (VCA, tue la voix), ENV 2 = filterEnv, ENV 3 = env3, ENV 4 = envX
+    AdsrSettings filterEnv, loudEnv;
     float filterVel = 0.0f, loudVel = 0.0f;
-    AdsrSettings env3;                     // ENV 2 (ex-« ENV 3 ») : matrice de modulation
+    AdsrSettings env3;
     float env3Vel = 0.0f;
-    AdsrSettings envX[2];                  // ENV 3, ENV 4
-    float envXVel[2] = { 0.0f, 0.0f };
+    AdsrSettings envX[1];
+    float envXVel[1] = { 0.0f };
     bool  releaseOn = true;                // interrupteur RELEASE (éteint : relâchement quasi nul)
 
-    // ---- MATRICE DE MODULATION (LFO 1, LFO 2, ENV 1..4) ------------------------------
+    // ---- MATRICE DE MODULATION (LFO 1..4, ENV 1..4, ...) ------------------------------
     ModBank mod;
     float macro[kNumMacros] = {};          // MACRO 1..8 (0..1), sources de la matrice
 

@@ -135,6 +135,11 @@ public:
         globalLfoPhase -= std::floor (globalLfoPhase);
         globalLfo2Phase += (double) params.lfo2RateHz / sampleRate * numSamples;
         globalLfo2Phase -= std::floor (globalLfo2Phase);
+        for (int k = 0; k < 2; ++k)
+        {
+            globalLfoXPhase[k] += (double) params.lfoXRateHz[k] / sampleRate * numSamples;
+            globalLfoXPhase[k] -= std::floor (globalLfoXPhase[k]);
+        }
 
         processOutput (outL, outR, numSamples);
     }
@@ -193,17 +198,17 @@ private:
 
         // 1) même note déjà en jeu -> on la redéclenche
         for (auto& v : voices)
-            if (v.isActive() && v.getNote() == note) { v.start (note, vel, from, true, ++stamp, params, globalLfoPhase, globalLfo2Phase); return; }
+            if (v.isActive() && v.getNote() == note) { v.start (note, vel, from, true, ++stamp, params, lfoPhases()); return; }
 
         // 2) voix libre (parmi les N premières)
         for (int i = 0; i < N; ++i)
-            if (! voices[i].isActive()) { voices[i].start (note, vel, from, true, ++stamp, params, globalLfoPhase, globalLfo2Phase); return; }
+            if (! voices[i].isActive()) { voices[i].start (note, vel, from, true, ++stamp, params, lfoPhases()); return; }
 
         // 3) vol de voix : la plus ancienne relâchée, sinon la plus ancienne
         Voice* best = nullptr;
         for (int i = 0; i < N; ++i) if (! voices[i].isGateOn() && (! best || voices[i].getAge() < best->getAge())) best = &voices[i];
         if (! best) for (int i = 0; i < N; ++i) if (! best || voices[i].getAge() < best->getAge()) best = &voices[i];
-        best->start (note, vel, from, true, ++stamp, params, globalLfoPhase, globalLfo2Phase);
+        best->start (note, vel, from, true, ++stamp, params, lfoPhases());
     }
 
     void monoNoteOn (int note, float vel)
@@ -218,7 +223,7 @@ private:
         else
         {
             const float from = (params.glide > 0.0005f && v.isActive() && lastPitch >= 0.0f) ? lastPitch : -1.0f;
-            v.start (note, vel, from, true, ++stamp, params, globalLfoPhase, globalLfo2Phase);
+            v.start (note, vel, from, true, ++stamp, params, lfoPhases());
         }
     }
 
@@ -258,7 +263,8 @@ private:
     bool sustainPedal = false;
     float lastPitch = -1.0f;
     uint64_t stamp = 0;
-    double globalLfoPhase = 0.0, globalLfo2Phase = 0.0;
+    double globalLfoPhase = 0.0, globalLfo2Phase = 0.0, globalLfoXPhase[2] = { 0.0, 0.0 };
+    LfoPhases lfoPhases() const { LfoPhases l; l.v[0] = globalLfoPhase; l.v[1] = globalLfo2Phase; l.v[2] = globalLfoXPhase[0]; l.v[3] = globalLfoXPhase[1]; return l; }
     std::vector<float> osL, osR;
     std::unique_ptr<VoiceScratch> scratch = std::make_unique<VoiceScratch>();   // tampons du rendu par blocs (partagés par les voix)
     HalfbandDecimator decL, decR;

@@ -24,8 +24,8 @@ constexpr int kNumSourceParams = 8;     // P1..P8
 
 // ---- Compteurs de l'architecture (placemarks : v1.0 = 2 filtres / 2 LFO / 3 enveloppes ;
 //      les synthés suivants passeront à 4 / 4 / 4). Utilisés par la matrice de modulation (M5). -------------
-constexpr int kNumLfos           = 2;
-constexpr int kNumEnvelopes      = 5;   // AMP (fixe) + ENV 1..4
+constexpr int kNumLfos           = 4;
+constexpr int kNumEnvelopes      = 4;   // ENV 1 (AMP)..ENV 4
 constexpr int kModSlotsVisible   = 4;   // emplacements de modulation visibles par module
 
 enum class SourceType : int { Analog = 0, Wavetable, Fm, Sample, Additive, Physical, NumTypes };
@@ -133,7 +133,7 @@ inline const SourceTypeInfo& sourceTypeInfo (SourceType t)
     static const SourceTypeInfo table[kNumSourceTypes] =
     {
         { SourceType::Analog, "VIRTUAL ANALOG", "VA", true, false, AnalogParam::Shape, 2,
-          { { "Waveform", 0.0f, 5.0f, 2.0f, "", ParamDisplay::Choice, "Triangle|Tri-Saw|Saw|Square|Wide Pulse|Narrow Pulse" },
+          { { "Waveform", 0.0f, 9.0f, 2.0f, "", ParamDisplay::Choice, "Triangle|Tri-Saw|Saw|Square|Wide Pulse|Narrow Pulse|White Noise|Pink Noise|Red Noise|Violet Noise" },
             { "Shape",    0.0f, 1.0f, 0.0f, "", ParamDisplay::Percent, "" } } },
 
         // Paramètres de la maquette : POSITION, WARP MODE / AMT (M4), PHASE, SMOOTH, SMOOTH | PPG, table.

@@ -8,12 +8,14 @@
 
 WolfyWaveProcessor::WolfyWaveProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "WolfyWaveState", createParameterLayout())
+      apvts (*this, nullptr, "WolfyWaveIIState", createParameterLayout())
 {
     for (auto* id : allParameterIds()) pointers.add (apvts, id);
     for (int o = 0; o < plexis::kNumOscillators; ++o) apvts.addParameterListener (ParamID::srcTable[o], this);
     requestTablesFromParameters();
     loader.startThread();
+    userDir = defaultUserPresetDir();
+    rescanUserPresets();
 
     // programme de départ : Glass Bells (wavetable en vedette) plutôt que les valeurs de Mono Brass (VA)
     {
@@ -186,17 +188,99 @@ void WolfyWaveProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 }
 
 // ---- Programmes (banque d'usine) ----------------------------------------------
-int WolfyWaveProcessor::getNumPrograms() { return (int) getFactoryPresets().size(); }
+int WolfyWaveProcessor::getNumPrograms() { std::lock_guard<std::mutex> g (entriesMutex); return (int) entries.size(); }
+int WolfyWaveProcessor::getNumFactoryPresets() const { return (int) getFactoryPresets().size(); }
 
 const juce::String WolfyWaveProcessor::getProgramName (int index)
 {
-    const auto& p = getFactoryPresets();
-    return juce::isPositiveAndBelow (index, (int) p.size()) ? juce::String (p[(size_t) index].name) : juce::String();
+    std::lock_guard<std::mutex> g (entriesMutex);
+    return juce::isPositiveAndBelow (index, (int) entries.size()) ? entries[(size_t) index].name : juce::String();
+}
+
+std::vector<PresetEntry> WolfyWaveProcessor::getPresetEntries() const { std::lock_guard<std::mutex> g (entriesMutex); return entries; }
+
+juce::File WolfyWaveProcessor::defaultUserPresetDir()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("PLEXIS Labs").getChildFile ("WolfyWaveII").getChildFile ("Presets");
+}
+
+void WolfyWaveProcessor::rescanUserPresets()
+{
+    std::vector<PresetEntry> list;
+    const auto& factory = getFactoryPresets();
+    for (const auto& f : factory)
+    {
+        PresetEntry e; e.name = f.name; e.category = "Other";
+        for (const auto& m : factoryPresetMeta())
+            if (e.name == m.name) { e.category = m.category; e.tags.addTokens (m.tags, ",", ""); break; }
+        list.push_back (std::move (e));
+    }
+    juce::Array<juce::File> files;
+    if (userDir.isDirectory()) userDir.findChildFiles (files, juce::File::findFiles, false, "*.wwpreset");
+    juce::StringArray names;
+    for (auto& f : files)
+        if (auto xml = juce::XmlDocument::parse (f))
+        {
+            PresetEntry e; e.user = true; e.file = f;
+            e.name = xml->getStringAttribute ("presetName", f.getFileNameWithoutExtension());
+            e.category = xml->getStringAttribute ("presetCategory", "Other");
+            e.tags.addTokens (xml->getStringAttribute ("presetTags"), ",", ""); e.tags.removeEmptyStrings();
+            list.push_back (std::move (e));
+        }
+    std::stable_sort (list.begin() + (long) factory.size(), list.end(), [] (const PresetEntry& a, const PresetEntry& b) { return a.name.compareIgnoreCase (b.name) < 0; });
+    { std::lock_guard<std::mutex> g (entriesMutex); entries = std::move (list); }
+}
+
+static juce::String sanitizeFileName (const juce::String& n)
+{
+    juce::String out;
+    for (auto c : n.trim()) out += (juce::CharacterFunctions::isLetterOrDigit (c) || c == ' ' || c == '-' || c == '_') ? c : (juce::juce_wchar) '_';
+    return out.trim().substring (0, 60);
+}
+
+bool WolfyWaveProcessor::saveUserPreset (const juce::String& name, const juce::String& category, const juce::StringArray& tags, juce::String& error)
+{
+    const auto clean = sanitizeFileName (name);
+    if (clean.isEmpty()) { error = "Nom de preset invalide"; return false; }
+    if (! userDir.createDirectory().wasOk()) { error = "Dossier des presets utilisateur inaccessible : " + userDir.getFullPathName(); return false; }
+    auto state = buildStateTree();
+    state.removeProperty ("program", nullptr);
+    state.setProperty ("presetName", name.trim(), nullptr);
+    state.setProperty ("presetCategory", category, nullptr);
+    juce::StringArray t; for (auto s : tags) { s = s.trim(); if (s.isNotEmpty()) t.addIfNotAlreadyThere (s); }
+    state.setProperty ("presetTags", t.joinIntoString (","), nullptr);
+    auto xml = state.createXml();
+    if (xml == nullptr) { error = "Etat invalide"; return false; }
+    const auto file = userDir.getChildFile (clean + ".wwpreset");
+    if (! file.replaceWithText (xml->toString())) { error = "Ecriture impossible : " + file.getFullPathName(); return false; }
+    rescanUserPresets();
+    std::lock_guard<std::mutex> g (entriesMutex);
+    for (size_t i = 0; i < entries.size(); ++i) if (entries[i].user && entries[i].file == file) currentProgram = (int) i;
+    return true;
+}
+
+bool WolfyWaveProcessor::deleteUserPreset (int program, juce::String& error)
+{
+    juce::File f;
+    { std::lock_guard<std::mutex> g (entriesMutex); if (! juce::isPositiveAndBelow (program, (int) entries.size()) || ! entries[(size_t) program].user) { error = "Seuls les presets utilisateur peuvent etre supprimes"; return false; } f = entries[(size_t) program].file; }
+    if (! f.deleteFile()) { error = "Suppression impossible : " + f.getFullPathName(); return false; }
+    if (currentProgram == program) currentProgram = 0;
+    else if (currentProgram > program) --currentProgram;
+    rescanUserPresets();
+    return true;
 }
 
 void WolfyWaveProcessor::setCurrentProgram (int index)
 {
     const auto& presets = getFactoryPresets();
+    if (index >= (int) presets.size())                          // preset utilisateur : fichier .wwpreset
+    {
+        juce::File f;
+        { std::lock_guard<std::mutex> g (entriesMutex); if (index < (int) entries.size() && entries[(size_t) index].user) f = entries[(size_t) index].file; }
+        if (f == juce::File()) return;
+        if (auto xml = juce::XmlDocument::parse (f)) { loadStateTree (juce::ValueTree::fromXml (*xml), true); currentProgram = index; }
+        return;
+    }
     if (! juce::isPositiveAndBelow (index, (int) presets.size())) return;
     currentProgram = index;
 
@@ -211,7 +295,7 @@ void WolfyWaveProcessor::setCurrentProgram (int index)
 }
 
 // ---- État ------------------------------------------------------------------------
-void WolfyWaveProcessor::getStateInformation (juce::MemoryBlock& destData)
+juce::ValueTree WolfyWaveProcessor::buildStateTree()
 {
     auto state = apvts.copyState();
     state.setProperty ("program", currentProgram, nullptr);
@@ -226,7 +310,12 @@ void WolfyWaveProcessor::getStateInformation (juce::MemoryBlock& destData)
                 state.setProperty ("userTableName" + juce::String (o), userName[o], nullptr);
             }
     }
-    if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
+    return state;
+}
+
+void WolfyWaveProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (auto xml = buildStateTree().createXml()) copyXmlToBinary (*xml, destData);
 }
 
 // Migration de l'état sauvegardé vers kStateVersion : une étape par version, appliquées dans l'ordre.
@@ -307,16 +396,62 @@ static void migrateState (juce::ValueTree& vt, int fromVersion)
                 ++slot;
             }
     }
+    // 9 -> 10 (v0.9.5) : AMP fusionnée avec l'ancienne ENV 1 -> ENV 1 (AMP), ENV 2, ENV 3, ENV 4 (l'ancienne ENV 4 disparaît) ;
+    //      4 LFO ; sources de la matrice renumérotées (LFO 1..4, ENV 1..4, VELOCITY...) ; ENV AMT de chaque filtre : source décalée d'un cran.
+    //      Anciennes sources : 0 LFO1, 1 LFO2, 2 ENV1(filtre), 3 ENV2, 4 ENV3, 5 ENV4, 6.. VELOCITY... -> nouvelles : 0, 1, 5, 6, 7, (supprimée), 8..
+    if (fromVersion < 10)
+    {
+        auto find = [&vt] (const juce::String& id) -> juce::ValueTree
+        {
+            for (auto child : vt) if (child.getProperty ("id").toString() == id) return child;
+            return {};
+        };
+        auto put = [&vt, &find] (const char* id, float v)
+        {
+            auto c = find (id);
+            if (c.isValid()) { c.setProperty ("value", v, nullptr); return; }
+            juce::ValueTree n ("PARAM"); n.setProperty ("id", id, nullptr); n.setProperty ("value", v, nullptr); vt.appendChild (n, nullptr);
+        };
+        for (int k = 0; k < plexis::kNumModSlots; ++k)
+        {
+            auto c = find (modSrcId (k));
+            if (! c.isValid()) continue;
+            const int old = juce::roundToInt ((float) c.getProperty ("value"));
+            int now = old;
+            if (old == 2) now = 5; else if (old == 3) now = 6; else if (old == 4) now = 7;
+            else if (old == 5) { now = 0; put (modAmountId (k), 0.0f); }      // l'ancienne ENV 4 n'existe plus : emplacement neutralisé
+            else if (old >= 6) now = old + 2;
+            put (modSrcId (k), (float) now);
+        }
+        for (int f = 0; f < plexis::kNumFilters; ++f)
+        {
+            auto c = find (fltId (FltParam::EnvSrc, f));
+            if (c.isValid()) put (fltId (FltParam::EnvSrc, f), (float) juce::jmin (3, juce::roundToInt ((float) c.getProperty ("value")) + 1));
+        }
+    }
     vt.setProperty ("stateVersion", kStateVersion, nullptr);
 }
 
 void WolfyWaveProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
-        if (xml->hasTagName (apvts.state.getType()))
+        if (xml->hasTagName (apvts.state.getType()) || xml->hasTagName ("WolfyWaveState"))     // WolfyWaveState : états de la v0.x
+            loadStateTree (juce::ValueTree::fromXml (*xml), false);
+}
+
+void WolfyWaveProcessor::loadStateTree (juce::ValueTree vt, bool keepProgram)
+{
+    if (vt.getType() != apvts.state.getType())            // ancien nom d'arbre (v0.x) : même contenu sous le nouveau nom
+    {
+        juce::ValueTree n (apvts.state.getType());
+        n.copyPropertiesFrom (vt, nullptr);
+        for (auto child : vt) n.appendChild (child.createCopy(), nullptr);
+        vt = n;
+    }
+    {
         {
-            auto vt = juce::ValueTree::fromXml (*xml);
-            currentProgram = vt.getProperty ("program", 0);
+            if (! keepProgram) currentProgram = vt.getProperty ("program", 0);
+            vt.removeProperty ("presetName", nullptr); vt.removeProperty ("presetCategory", nullptr); vt.removeProperty ("presetTags", nullptr);
             migrateState (vt, (int) vt.getProperty ("stateVersion", 1));
 
             // tables importées : relues puis retirées de l'arbre (elles ne font pas partie des paramètres)
@@ -351,6 +486,11 @@ void WolfyWaveProcessor::setStateInformation (const void* data, int sizeInBytes)
                 if (! std::isfinite (prm->getValue()))
                     prm->setValueNotifyingHost (prm->getDefaultValue());
         }
+    }
+    {
+        const int n = getNumPrograms();
+        if (currentProgram < 0 || currentProgram >= n) currentProgram = 0;
+    }
 }
 
 juce::AudioProcessorEditor* WolfyWaveProcessor::createEditor() { return new WolfyWaveEditor (*this); }

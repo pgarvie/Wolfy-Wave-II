@@ -107,7 +107,7 @@ inline juce::Path makeSvgPath (const char* d, juce::Rectangle<float> r)
     return p;
 }
 
-// Formes de la maquette (6 formes d'oscillateur)
+// Formes de la maquette (6 formes d'oscillateur + 4 bruits)
 inline const char* waveSvg (int idx)
 {
     static const char* w[] = {
@@ -116,8 +116,12 @@ inline const char* waveSvg (int idx)
         "M 1 12 L 11 2 L 11 12 L 21 2 L 21 12",                    // scie
         "M 1 12 L 1 3 L 8 3 L 8 12 L 15 12 L 15 3 L 22 3 L 22 12",  // carré
         "M 1 12 L 1 3 L 12 3 L 12 12 L 18 12 L 18 3 L 23 3",        // impulsion large
-        "M 1 12 L 1 3 L 5 3 L 5 12 L 12 12 L 12 3 L 16 3 L 16 12 L 23 12" }; // impulsion étroite
-    return w[juce::jlimit (0, 5, idx)];
+        "M 1 12 L 1 3 L 5 3 L 5 12 L 12 12 L 12 3 L 16 3 L 16 12 L 23 12",  // impulsion étroite
+        "M 1 7 L 2 2 L 3 11 L 4 4 L 5 12 L 6 3 L 7 9 L 8 1 L 9 10 L 10 5 L 11 12 L 12 2 L 13 8 L 14 3 L 15 11 L 16 1 L 17 9 L 18 4 L 19 12 L 20 3 L 21 8 L 22 2 L 23 7",   // bruit blanc
+        "M 1 7 L 3 3 L 4 9 L 6 2 L 8 8 L 9 11 L 11 4 L 13 7 L 14 12 L 16 5 L 18 2 L 19 8 L 21 10 L 23 5",                                                              // bruit rose
+        "M 1 8 Q 4 1 7 6 Q 10 12 13 7 Q 16 2 19 8 Q 21 11 23 6",                                                                                                    // bruit rouge
+        "M 1 7 L 2 3 L 3 11 L 4 6 L 5 8 L 6 2 L 7 12 L 8 7 L 9 5 L 10 10 L 11 3 L 12 11 L 13 7 L 14 4 L 15 12 L 16 2 L 17 9 L 18 6 L 19 11 L 20 3 L 21 10 L 22 5 L 23 8" }; // bruit violet
+    return w[juce::jlimit (0, 9, idx)];
 }
 
 // ---------------------------------------------------------------------------

@@ -1016,7 +1016,7 @@ static void testSourceInterface()
     CHECK (wt.implemented && wt.numParams == 7 && wt.usesData && wt.pwmParam == -1, "registre : Wavetable implemente (7 parametres, bloc de donnees, PWM = mode de warp)");
     int reserved = 0; for (int t = (int) SourceType::Fm; t < kNumSourceTypes; ++t) reserved += sourceTypeInfo ((SourceType) t).implemented ? 0 : 1;
     CHECK (reserved == 4 && kNumSourceTypes == 6, "registre : FM / Sample / Additive / Physical reserves (%d)", reserved);
-    CHECK (countChoices (va.params[0].choices) == 6 && countChoices (wt.params[1].choices) == kNumWarpModes, "descripteurs : listes de choix (6 formes VA, %d modes de warp dont OFF)", kNumWarpModes);
+    CHECK (countChoices (va.params[0].choices) == 10 && countChoices (wt.params[1].choices) == kNumWarpModes, "descripteurs : listes de choix (6 formes + 4 bruits VA, %d modes de warp dont OFF)", kNumWarpModes);
     char buf[64];
     formatParamValue (va.params[0], 3.0f, buf, 64);   CHECK (std::strcmp (buf, "Square") == 0, "affichage : choix 3 = %s", buf);
     formatParamValue (va.params[1], 0.375f, buf, 64); CHECK (std::strcmp (buf, "38 %") == 0, "affichage : pourcentage = %s", buf);
@@ -1763,13 +1763,13 @@ static void testFilters4()
         }
         CHECK (ok && last < 0.8 * prev, "F1..F4 en serie : le niveau decroit a chaque filtre (%.4f -> %.4f)", prev, last);
     }
-    // 4) source d'enveloppe par filtre : ENV 3 (sustain nul) vs ENV 1 (sustain 1)
+    // 4) source d'enveloppe par filtre : ENV 4 (sustain nul) vs ENV 2 (sustain 1)
     {
         SynthParams p = lin(); p.flt[0].cutoff = 100.0f; p.flt[0].contour = 1.0f;
         p.filterEnv = { 0.001f, 0.05f, 1.0f, 0.1f }; p.envX[0] = { 0.001f, 0.01f, 0.0f, 0.05f };
-        SynthParams a = p, b = p; a.flt[0].envSrc = 0; b.flt[0].envSrc = 2;
+        SynthParams a = p, b = p; a.flt[0].envSrc = 1; b.flt[0].envSrc = 3;
         const double ra = rms (playNote (a, 52, 1.0)), rb = rms (playNote (b, 52, 1.0));
-        CHECK (ra > 1.5 * rb, "F1 sur ENV 1 (sustain 1) plus brillant que sur ENV 3 (sustain 0) (%.4f vs %.4f)", ra, rb);
+        CHECK (ra > 1.5 * rb, "F1 sur ENV 2 (sustain 1) plus brillant que sur ENV 4 (sustain 0) (%.4f vs %.4f)", ra, rb);
     }
     // 5) matrice : ENV 3 -> F3 CUTOFF agit seulement si F3 est dans la chaine
     {
@@ -1897,6 +1897,72 @@ static void testMatrix()
     }
 }
 
+
+// ---------------------------------------------------------------------------------------------
+//  v0.9.5 : bruits VA, LFO 3/4, ENV 1 (AMP) assignable
+// ---------------------------------------------------------------------------------------------
+static void testV095()
+{
+    std::puts ("\n== v0.9.5 : bruits VA, LFO 3 / 4, ENV 1 (AMP) ==");
+    // 1) bruits : niveau, pente spectrale (blanc ~0 dB/oct, rose ~-3, rouge ~-6, violet ~+6), indépendance entre instances
+    {
+        auto slope = [] (Waveform w)
+        {
+            Oscillator o; bool wr; double wf; const int N = 1 << 17; std::vector<std::complex<double>> a ((size_t) N);
+            double s2 = 0;
+            for (int i = 0; i < N; ++i) { const float v = o.process (w, 0.0f, 0.01, wr, wf); a[(size_t) i] = v * (0.5 - 0.5 * std::cos (2 * kPiD * i / (N - 1))); s2 += (double) v * v; }
+            fft (a);
+            auto band = [&] (double lo, double hi) { double e = 0; int n = 0; for (int k = (int) (lo / 48000.0 * N); k < (int) (hi / 48000.0 * N); ++k) { e += std::norm (a[(size_t) k]); ++n; } return 10 * std::log10 (e / n + 1e-30); };
+            return std::pair<double, double> { std::sqrt (s2 / N), (band (6000, 12000) - band (375, 750)) / 4.0 };   // dB par octave (4 octaves)
+        };
+        const Waveform ws[] = { Waveform::WhiteNoise, Waveform::PinkNoise, Waveform::RedNoise, Waveform::VioletNoise };
+        const double target[] = { 0.0, -3.0, -6.0, 6.0 };
+        const char* nm[] = { "blanc", "rose", "rouge", "violet" };
+        for (int k = 0; k < 4; ++k)
+        {
+            const auto [r, sl] = slope (ws[k]);
+            CHECK (r > 0.25 && r < 0.6 && std::abs (sl - target[k]) < 1.2, "bruit %s : RMS %.3f (0,25..0,6), pente %.2f dB/oct (cible %.0f)", nm[k], r, sl, target[k]);
+        }
+        Oscillator a, b; bool wr; double wf; double corr = 0, ea = 0, eb = 0;
+        for (int i = 0; i < 20000; ++i) { const float x = a.process (Waveform::WhiteNoise, 0, 0.01, wr, wf), y = b.process (Waveform::WhiteNoise, 0, 0.01, wr, wf); corr += x * y; ea += x * x; eb += y * y; }
+        CHECK (std::abs (corr) / std::sqrt (ea * eb) < 0.05, "deux instances de bruit : decorrelees (%.3f)", std::abs (corr) / std::sqrt (ea * eb));
+    }
+    // 2) un bruit VA dans le moteur : sans hauteur, fini, plus de 4 harmoniques d'energie large bande
+    {
+        SynthParams p = cleanParams(); p.osc[0].setWave (Waveform::PinkNoise);
+        Buf y = playNote (p, 60, 0.5); Buf y2 = playNote (p, 72, 0.5);
+        CHECK (allFinite (y) && rms (y) > 0.02 && std::abs (db (rms (y)) - db (rms (y2))) < 3.0, "bruit rose VA dans le moteur : niveau independant de la note (%.1f / %.1f dB)", db (rms (y)), db (rms (y2)));
+    }
+    // 3) LFO 3 et LFO 4 : sources de matrice (modulation de coupure) à leur propre fréquence
+    for (int k = 0; k < 2; ++k)
+    {
+        SynthParams p = cleanParams(); p.flt[0].cutoff = 600.0f; p.flt[0].res = 0.2f;
+        p.osc[0].setWave (Waveform::Saw);
+        p.lfoXWave[k] = LfoWave::Sine; p.lfoXRateHz[k] = 4.0f;
+        p.mod.slot[0] = { k == 0 ? kModSrcLfo3 : kModSrcLfo4, kModDestF1Cut, 0.8f };
+        Buf y = playNote (p, 48, 2.0, 0.1);
+        // enveloppe de l'amplitude (blocs de 20 ms) : modulation visible a 4 Hz
+        std::vector<double> env; for (size_t i = 0; i + 960 <= y.size(); i += 960) env.push_back (rms (y, i, i + 960));
+        double mn = 1e9, mx = 0; for (double e : env) { mn = std::min (mn, e); mx = std::max (mx, e); }
+        SynthParams q = p; q.mod.slot[0].amount = 0.0f; Buf yq = playNote (q, 48, 2.0, 0.1);
+        std::vector<double> eq; for (size_t i = 0; i + 960 <= yq.size(); i += 960) eq.push_back (rms (yq, i, i + 960));
+        double mnq = 1e9, mxq = 0; for (double e : eq) { mnq = std::min (mnq, e); mxq = std::max (mxq, e); }
+        CHECK (mx / mn > 1.5 * (mxq / mnq) && allFinite (y), "LFO %d -> F1 CUTOFF : modulation a 4 Hz (rapport max/min %.2f contre %.2f sans)", k + 3, mx / mn, mxq / mnq);
+    }
+    // 4) ENV 1 (AMP) comme source : ENV 1 sur F1 CUTOFF suit l'enveloppe de volume
+    {
+        SynthParams p = cleanParams(); p.flt[0].cutoff = 200.0f; p.flt[0].contour = 0.0f; p.flt[0].envSrc = 0;
+        p.osc[0].setWave (Waveform::Saw);
+        p.loudEnv = { 0.001f, 0.05f, 1.0f, 0.1f };
+        p.mod.slot[0] = { kModSrcEnv1, kModDestF1Cut, 1.0f };
+        SynthParams q = p; q.mod.slot[0].amount = 0.0f;
+        const double ra = rms (playNote (p, 52, 0.8)), rb = rms (playNote (q, 52, 0.8));
+        CHECK (ra > 1.5 * rb, "ENV 1 (AMP) assignable dans la matrice : ouvre le filtre (%.4f vs %.4f)", ra, rb);
+    }
+    // 5) F1 est sur ENV 2 par défaut
+    { SynthParams p; CHECK (p.flt[0].envSrc == 1 && p.flt[1].envSrc == 2 && p.flt[3].envSrc == 3, "defauts : F1 sur ENV 2, F2 sur ENV 3, F3/F4 sur ENV 4"); }
+}
+
 int main()
 {
     testOscillators(); testFilters(); testEnvelope(); testPitch(); testMixerAndOscBank(); testModBus();
@@ -1910,6 +1976,7 @@ int main()
     testFilters2();
     testFilters4();
     testMatrix2();
+    testV095();
     testFuzz(); benchCpu();
     std::printf ("\n%s (%d échec(s))\n", failures ? "ÉCHECS" : "TOUS LES TESTS PASSENT", failures);
     return failures ? 1 : 0;

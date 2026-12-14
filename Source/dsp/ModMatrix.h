@@ -2,8 +2,9 @@
 //  PLEXIS Labs — Wolfy Wave
 //  ModMatrix.h : matrice de modulation par module.
 //
-//  Sources (une banque de 8 emplacements stockés chacune, 4 visibles dans l'interface) :
-//      LFO 1, LFO 2 (bipolaires, -1..+1) ; ENV 2, ENV 3 (unipolaires, 0..1)
+//  Sources (matrice à plat de 16 emplacements) :
+//      LFO 1..4 (bipolaires, -1..+1) ; ENV 1 (AMP)..ENV 4 (unipolaires, 0..1) ; VELOCITY, AFTERTOUCH, MOD WHEEL,
+//      PITCH BEND, KEY, MACRO 1..8
 //  Chaque emplacement = (destination, quantité bipolaire -100 % .. +100 %).
 //  Les effets de plusieurs emplacements sur une même destination s'additionnent.
 //
@@ -27,14 +28,16 @@
 
 namespace plexis
 {
-constexpr int kNumModSources   = 19;     // voir kModSrc* ci-dessous
+constexpr int kNumModSources   = 21;     // voir kModSrc* ci-dessous
 constexpr int kNumModSlots     = 16;     // matrice à plat : chaque emplacement choisit sa source, sa destination, sa quantité
 constexpr int kNumMacros       = 8;
-constexpr int kModSrcLfo1 = 0, kModSrcLfo2 = 1, kModSrcEnv2 = 2, kModSrcEnv3 = 3, kModSrcEnv4 = 4, kModSrcEnv5 = 5;   // indices internes ; l'interface les nomme ENV 1..4
-constexpr int kModSrcVelocity = 6, kModSrcAftertouch = 7, kModSrcModWheel = 8, kModSrcPitchBend = 9, kModSrcKey = 10, kModSrcMacro1 = 11;
+constexpr int kModSrcLfo1 = 0, kModSrcLfo2 = 1, kModSrcLfo3 = 2, kModSrcLfo4 = 3;
+constexpr int kModSrcEnv1 = 4, kModSrcEnv2 = 5, kModSrcEnv3 = 6, kModSrcEnv4 = 7;   // ENV 1 = AMP (VCA), ENV 2..4 libres
+constexpr int kModSrcVelocity = 8, kModSrcAftertouch = 9, kModSrcModWheel = 10, kModSrcPitchBend = 11, kModSrcKey = 12, kModSrcMacro1 = 13;
 inline const char* modSourceName (int s)
 {
-    static const char* n[] = { "LFO 1", "LFO 2", "ENV 1", "ENV 2", "ENV 3", "ENV 4", "VELOCITY", "AFTERTOUCH", "MOD WHEEL", "PITCH BEND", "KEY",
+    static const char* n[] = { "LFO 1", "LFO 2", "LFO 3", "LFO 4", "ENV 1 (AMP)", "ENV 2", "ENV 3", "ENV 4",
+                               "VELOCITY", "AFTERTOUCH", "MOD WHEEL", "PITCH BEND", "KEY",
                                "MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4", "MACRO 5", "MACRO 6", "MACRO 7", "MACRO 8" };
     return (s >= 0 && s < kNumModSources) ? n[s] : "?";
 }

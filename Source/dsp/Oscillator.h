@@ -2,7 +2,7 @@
 //  PLEXIS Labs — Wolfy Wave
 //  Oscillator.h : oscillateur anti-repliement (PolyBLEP) à forme modulable
 //
-//  Six formes, comme le sélecteur d'un Model D :
+//  Six formes périodiques (plus quatre bruits : blanc, rose, rouge, violet), comme le sélecteur d'un Model D :
 //    Triangle    : SHAPE = repliement (wavefolding) progressif
 //    TriSaw      : triangle asymétrique (80 % montée / 20 % descente), SHAPE = repliement
 //    Saw         : SHAPE = ajout d'une 2e dent de scie déphasée (vers l'octave sup.)
@@ -16,7 +16,9 @@
 
 namespace plexis
 {
-enum class Waveform : int { Triangle = 0, TriSaw, Saw, Square, WidePulse, NarrowPulse, NumWaves };
+// Les quatre derniers « timbres » sont des bruits (sans hauteur), comme dans Reality : ils passent par la même
+// chaîne (niveau, filtres, unisson, panoramique) ; chaque instance (rangée × unisson) a son propre tirage.
+enum class Waveform : int { Triangle = 0, TriSaw, Saw, Square, WidePulse, NarrowPulse, WhiteNoise, PinkNoise, RedNoise, VioletNoise, NumWaves };
 
 constexpr float kTriSawSkew  = 0.80f;   // position du sommet du tri-scie
 constexpr float kWidePulseW  = 0.30f;
@@ -63,6 +65,10 @@ public:
             case Waveform::Square:      out = pulse (0.5f,          shape, dt); break;
             case Waveform::WidePulse:   out = pulse (kWidePulseW,   shape, dt); break;
             case Waveform::NarrowPulse: out = pulse (kNarrowPulseW, shape, dt); break;
+            case Waveform::WhiteNoise:  out = noise (0); break;
+            case Waveform::PinkNoise:   out = noise (1); break;
+            case Waveform::RedNoise:    out = noise (2); break;
+            case Waveform::VioletNoise: out = noise (3); break;
             default: break;
         }
 
@@ -78,6 +84,30 @@ public:
     }
 
 private:
+    // Bruits de niveau comparable aux formes périodiques (RMS ≈ 0,4)
+    //   0 blanc : tirage uniforme            1 rose : filtre de Paul Kellet (-3 dB/octave)
+    //   2 rouge : intégrateur à fuite (-6 dB/octave)   3 violet : différence première (+6 dB/octave)
+    inline float noise (int kind)
+    {
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;                       // xorshift32
+        const float w = (float) (int32_t) rng * (1.0f / 2147483648.0f);            // [-1, 1[
+        switch (kind)
+        {
+            case 0:  return 0.7f * w;
+            case 1:
+            {
+                b0 = 0.99886f * b0 + w * 0.0555179f; b1 = 0.99332f * b1 + w * 0.0750759f; b2 = 0.96900f * b2 + w * 0.1538520f;
+                b3 = 0.86650f * b3 + w * 0.3104856f;  b4 = 0.55000f * b4 + w * 0.5329522f; b5 = -0.7616f * b5 - w * 0.0168980f;
+                const float pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362f;
+                b6 = w * 0.115926f;
+                return kPinkOsc * pink;
+            }
+            case 2:  red = 0.995f * red + kRedIn * w; return clampf (red, -1.0f, 1.0f);
+            default: { const float v = (w - wPrev) * kVioletGain; wPrev = w; return v; }
+        }
+    }
+    static constexpr float kPinkOsc = 0.20f, kRedIn = 0.065f, kVioletGain = 0.5f;
+
     // triangle de sommet 'skew' (0.5 = symétrique), valeurs dans [-1, 1], moyenne nulle
     static inline float skewTriangle (float p, float skew)
     {
@@ -115,5 +145,8 @@ private:
     static inline float saw (double p, double dt) { return (float) (2.0 * p - 1.0) - polyBlep (p, dt); }
 
     double phase = 0.0;
+    uint32_t rng = seedFor();
+    float b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, red = 0, wPrev = 0;
+    static uint32_t seedFor() { static uint32_t counter = 0x2545F491u; counter = counter * 1664525u + 1013904223u; return counter | 1u; }
 };
 } // namespace plexis
